@@ -39,19 +39,21 @@ func main() {
 	releaseCmd.Flags().StringVar(&target, "target", defaultTarget, "deployment target (staging, production, etc.)")
 	releaseCmd.Flags().BoolVar(&dryRun, "dry-run", false, "skip the deployment step")
 
-	clui.AttachSteps(releaseCmd, func(cmd *cobra.Command, args []string) ([]clui.Step, error) {
-		pipeline := clui.Sequence()
+	// Bind builds the pipeline when the command runs (so flags shape it),
+	// validates and executes it, then hands control back to Cobra.
+	clui.Bind(releaseCmd, func(cmd *cobra.Command, args []string) (*clui.Pipeline, error) {
+		pipeline := clui.NewPipeline()
 		pipeline.Step("config", configureFromFlags(target, dryRun),
 			clui.StepTitle("Prepare"),
 			clui.StepDescription("Resolve flags and defaults before starting."),
-			clui.StepProvidesKeys(cobraTargetKey, cobraSummaryKey),
+			clui.StepProvides(cobraTargetKey, cobraSummaryKey),
 		)
 		pipeline.Step("build", buildRelease,
 			clui.StepTitle("Build"),
-			clui.StepNeedsKeys(cobraTargetKey),
-			clui.StepProvidesKeys(cobraBuildKey),
+			clui.StepNeeds(cobraTargetKey),
+			clui.StepProvides(cobraBuildKey),
 		)
-		pipeline.Question(clui.ConfirmQuestionKey(
+		pipeline.Ask(clui.Confirm(
 			"approve",
 			"Deploy Confirmation",
 			cobraApproveKey,
@@ -61,9 +63,9 @@ func main() {
 		))
 		pipeline.Step("deploy", deployRelease(dryRun),
 			clui.StepTitle("Deploy"),
-			clui.StepNeedsKeys(cobraBuildKey, cobraTargetKey, cobraApproveKey),
+			clui.StepNeeds(cobraBuildKey, cobraTargetKey, cobraApproveKey),
 		)
-		return pipeline.Steps(), nil
+		return pipeline, nil
 	}, clui.WithTitle("Cobra Release Pipeline"))
 
 	root.AddCommand(releaseCmd)

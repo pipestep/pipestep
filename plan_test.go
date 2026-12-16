@@ -13,10 +13,10 @@ func TestPlanHappyPath(t *testing.T) {
 	artifact := NewKey[[]byte]("build.artifact")
 
 	p := NewPipeline()
-	p.Step("fetch", noopStep, StepProvidesKeys(manifest))
+	p.Step("fetch", noopStep, StepProvides(manifest))
 	p.Step("build", noopStep,
-		StepNeedsKeys(manifest),
-		StepProvidesKeys(artifact),
+		StepNeeds(manifest),
+		StepProvides(artifact),
 		StepRetries(2),
 	)
 
@@ -27,8 +27,8 @@ func TestPlanHappyPath(t *testing.T) {
 	if plan.Len() != 2 {
 		t.Fatalf("expected 2 steps, got %d", plan.Len())
 	}
-	if len(plan.Specs()) != 2 {
-		t.Fatalf("expected 2 specs, got %d", len(plan.Specs()))
+	if len(plan.specSlice()) != 2 {
+		t.Fatalf("expected 2 specs, got %d", len(plan.specSlice()))
 	}
 
 	rendered := plan.Render()
@@ -43,8 +43,8 @@ func TestPlanDanglingNeedsSuggestsTypo(t *testing.T) {
 	manifest := NewKey[string]("build.manifest")
 
 	p := NewPipeline()
-	p.Step("fetch", noopStep, StepProvidesKeys(manifest))
-	p.Step("build", noopStep, StepNeeds("build.manifes")) // typo
+	p.Step("fetch", noopStep, StepProvides(manifest))
+	p.Step("build", noopStep, StepNeeds(TaskKey("build.manifes"))) // typo
 
 	_, err := p.Plan()
 	if err == nil {
@@ -63,8 +63,8 @@ func TestPlanDetectsCycle(t *testing.T) {
 	bKey := NewKey[string]("cycle.b")
 
 	p := NewPipeline()
-	p.Step("one", noopStep, StepNeedsKeys(bKey), StepProvidesKeys(aKey))
-	p.Step("two", noopStep, StepNeedsKeys(aKey), StepProvidesKeys(bKey))
+	p.Step("one", noopStep, StepNeeds(bKey), StepProvides(aKey))
+	p.Step("two", noopStep, StepNeeds(aKey), StepProvides(bKey))
 
 	_, err := p.Plan()
 	if err == nil {
@@ -82,8 +82,8 @@ func TestPlanRejectsDuplicateProducers(t *testing.T) {
 	shared := NewKey[string]("shared")
 
 	p := NewPipeline()
-	p.Step("a", noopStep, StepProvidesKeys(shared))
-	p.Step("b", noopStep, StepProvidesKeys(shared))
+	p.Step("a", noopStep, StepProvides(shared))
+	p.Step("b", noopStep, StepProvides(shared))
 
 	_, err := p.Plan()
 	if err == nil {
@@ -98,7 +98,7 @@ func TestPlanRejectsSelfNeed(t *testing.T) {
 	selfKey := NewKey[string]("self")
 
 	p := NewPipeline()
-	p.Step("loop", noopStep, StepNeedsKeys(selfKey), StepProvidesKeys(selfKey))
+	p.Step("loop", noopStep, StepNeeds(selfKey), StepProvides(selfKey))
 
 	_, err := p.Plan()
 	if err == nil {
@@ -121,7 +121,7 @@ func TestPlanRejectsDuplicateIDs(t *testing.T) {
 
 func TestPlanRejectsMissingRun(t *testing.T) {
 	p := NewPipeline()
-	p.Add(Step{ID: "no-run"})
+	p.Add(NewStep("no-run", nil))
 
 	if _, err := p.Plan(); err == nil {
 		t.Fatal("expected missing Run error")

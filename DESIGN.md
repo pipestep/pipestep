@@ -1,6 +1,21 @@
 # clui Design — Target Architecture
 
-Status: **proposal for review** · Date: 2026-12-15 · Complements `ARCHITECTURE.md` (which describes the current code).
+Status: **phases 1–2 complete, phase 3 partial** (see "Status update" below) · Date: 2026-12-15 · Complements `ARCHITECTURE.md` (which describes the current code).
+
+## Status update (2026-12-15)
+
+Implemented as designed: event-driven engine (`eventBus` + domain `Event`s; TUI/console are subscribers), `Plan`/`Start`/`Handle` with strict graph validation, typed results escaping the run (`Key.From(handle.Results())`), `*StepError`, `NewRunner` (value, no globals), per-step timeouts, `NewTestStepContext`, question aliases (`Confirm`/`Text`/`SelectQuestion`).
+
+Deviations and decisions:
+
+- **Legacy removed, not deprecated.** Nothing consumes the old API yet, so `RunSteps`, `RunTasksUI`, `Pipeline.Run`, `Sequence`, `TaskSpec`/`TaskRunner`/`TaskInputs`/`TaskReporter`/`ResultBuilder` (now private `taskSpec`), all string-key APIs, `StepNeedsKeys`/`StepProvidesKeys` (consolidated into typed `StepNeeds`/`StepProvides`), `QuestionTask`/`StepQuestion`, `SetRunner`, `SetDefaultPrompter`, `PromptSelect`, `MustKey`, and the `StepAs*`/`StepGetKey` family were deleted outright. No deprecation window.
+- **Cobra binding stays in the root package** as a single `Bind(cmd, build, opts...)` — not a `cobra/` subpackage (yet). Moving it later is a pure file move if Cobra-optional imports ever matter.
+- **Engine stays in the root package** — no `internal/engine` split. The event bus already decouples engine from views; the subpackage move can happen later without public API changes.
+- Open question 2 resolved: `taskSpec` is internal.
+
+Still open (phase 3 remainder): output capture opt-in flip (§5.7 — capture is still default-on under a global mutex), `WithUI`/auto-TTY detection, `Observer`/`WithObserver`, `Handle.Answer` + scripted question paths, `RecordRunner`, `step.Skip`/`Logf`/`io.Writer`, `WithDryRun` (use `Plan().Render()` for now), runtime `Produces` strictness (declared-but-unset keys), question inline/detached path unification, `v2` tag decision.
+
+---
 
 This document proposes where `clui` should go if we redesigned it from scratch, and — because the current library works — how to get there incrementally without breaking users. The primary design constraint is the intended consumer: the `pf` CLI (`X:/git/pf`), which is dependency-injected (`samber/do`), mock-tested, still on Charm v1, and owns its own terminal.
 

@@ -5,10 +5,8 @@ import (
 )
 
 type taskStartedMsg struct {
-	ID     string
-	At     time.Time
-	Spec   TaskSpec
-	Reason string
+	ID string
+	At time.Time
 }
 
 type taskOutputMsg struct {

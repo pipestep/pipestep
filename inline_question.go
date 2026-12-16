@@ -16,7 +16,6 @@ type inlineQuestionResult struct {
 
 type inlineQuestionSession struct {
 	taskID string
-	spec   *QuestionSpec
 	form   *huh.Form
 	gather func() (TaskResult, []string, error)
 
@@ -26,10 +25,9 @@ type inlineQuestionSession struct {
 	finished bool
 }
 
-func newInlineQuestionSession(taskID string, spec *QuestionSpec, form *huh.Form, gather func() (TaskResult, []string, error)) *inlineQuestionSession {
+func newInlineQuestionSession(taskID string, form *huh.Form, gather func() (TaskResult, []string, error)) *inlineQuestionSession {
 	session := &inlineQuestionSession{
 		taskID:   taskID,
-		spec:     spec,
 		form:     form,
 		gather:   gather,
 		resultCh: make(chan inlineQuestionResult, 1),

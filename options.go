@@ -10,7 +10,7 @@ const (
 	Parallel
 )
 
-// Options configures RunTasksUI.
+// Options configures a pipeline run (see the With* helpers).
 type Options struct {
 	Mode         ExecutionMode
 	LogCapacity  int

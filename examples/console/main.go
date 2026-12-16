@@ -8,9 +8,9 @@ import (
 	"github.com/clui/clui"
 )
 
-const (
-	consoleFetchKey = "console.fetch"
-	consoleWriteKey = "console.write"
+var (
+	consoleFetchKey = clui.NewKey[map[string]any]("console.fetch")
+	consoleWriteKey = clui.NewKey[string]("console.write")
 )
 
 func main() {
@@ -34,16 +34,16 @@ func main() {
 func consoleFetch(ctx context.Context, step *clui.StepContext) error {
 	step.Info("fetching API data (simulated)")
 	time.Sleep(150 * time.Millisecond)
-	step.Set(consoleFetchKey, map[string]any{"status": "ok"})
+	consoleFetchKey.Set(step, map[string]any{"status": "ok"})
 	step.Success("data fetched")
 	return nil
 }
 
 func consoleWrite(ctx context.Context, step *clui.StepContext) error {
-	payload := clui.StepMustAs[map[string]any](step, consoleFetchKey)
+	payload := consoleFetchKey.MustFromStep(step)
 	step.InfoJSON("Payload", payload)
 	time.Sleep(100 * time.Millisecond)
 	step.Success("written to disk")
-	step.Set(consoleWriteKey, "done")
+	consoleWriteKey.Set(step, "done")
 	return nil
 }

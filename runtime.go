@@ -8,20 +8,10 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// RunTasksUI launches the Bubble Tea program and orchestrates execution of TaskSpecs.
-func RunTasksUI(ctx context.Context, specs []TaskSpec, opts ...Option) error {
-	if len(specs) == 0 {
-		return errors.New("clui: no tasks provided")
-	}
-	return runPipeline(ctx, specs, opts...)
-}
-
 // Start validates the pipeline graph and begins execution, returning
 // immediately with a [Handle] for waiting, cancelling, observing events, and
 // reading results. Validation failures (duplicate IDs, dangling dependencies,
 // cycles) are returned here — before any work starts.
-//
-// The blocking convenience wrapper [Run] is Start followed by Wait.
 func Start(ctx context.Context, build func(*Pipeline), opts ...Option) (Handle, error) {
 	p := NewPipeline()
 	if build != nil {
@@ -30,14 +20,10 @@ func Start(ctx context.Context, build func(*Pipeline), opts ...Option) (Handle, 
 	return p.Start(ctx, opts...)
 }
 
-func runPipeline(ctx context.Context, specs []TaskSpec, opts ...Option) error {
-	config := applyOptions(opts)
-
-	if err := validateSpecs(specs); err != nil {
-		return err
-	}
-
-	h, err := startRuntime(ctx, specs, config)
+// Run validates the pipeline graph, executes it, and blocks until it
+// finishes. It is the blocking sugar for Start followed by Wait.
+func Run(ctx context.Context, build func(*Pipeline), opts ...Option) error {
+	h, err := Start(ctx, build, opts...)
 	if err != nil {
 		return err
 	}
@@ -59,7 +45,7 @@ func applyOptions(opts []Option) Options {
 
 // startRuntime wires the engine to a view (Bubble Tea UI or console) and
 // starts both. The returned handle observes the run regardless of mode.
-func startRuntime(ctx context.Context, specs []TaskSpec, config Options) (Handle, error) {
+func startRuntime(ctx context.Context, specs []taskSpec, config Options) (Handle, error) {
 	if len(specs) == 0 {
 		return nil, errors.New("clui: no tasks provided")
 	}
@@ -69,7 +55,7 @@ func startRuntime(ctx context.Context, specs []TaskSpec, config Options) (Handle
 	return startTUIRuntime(ctx, specs, config)
 }
 
-func startTUIRuntime(ctx context.Context, specs []TaskSpec, config Options) (*runHandle, error) {
+func startTUIRuntime(ctx context.Context, specs []taskSpec, config Options) (*runHandle, error) {
 	updateCh := make(chan tea.Msg)
 	bus := newEventBus()
 
@@ -89,7 +75,7 @@ func startTUIRuntime(ctx context.Context, specs []TaskSpec, config Options) (*ru
 	// already understands; the model itself never sees engine internals.
 	bridgeCh := bus.subscribe(512)
 	stop := make(chan struct{})
-	go forwardEvents(bridgeCh, updateCh, stop, specs)
+	go forwardEvents(bridgeCh, updateCh, stop)
 	go ctrl.Run()
 
 	go func() {
@@ -109,13 +95,9 @@ func startTUIRuntime(ctx context.Context, specs []TaskSpec, config Options) (*ru
 
 // forwardEvents translates engine events into Bubble Tea messages until the
 // event stream closes or the runtime stops.
-func forwardEvents(events <-chan Event, out chan<- tea.Msg, stop <-chan struct{}, specs []TaskSpec) {
-	index := make(map[string]TaskSpec, len(specs))
-	for _, spec := range specs {
-		index[spec.ID] = spec
-	}
+func forwardEvents(events <-chan Event, out chan<- tea.Msg, stop <-chan struct{}) {
 	for ev := range events {
-		msg, ok := eventToTeaMsg(ev, index)
+		msg, ok := eventToTeaMsg(ev)
 		if !ok {
 			continue
 		}
@@ -128,10 +110,10 @@ func forwardEvents(events <-chan Event, out chan<- tea.Msg, stop <-chan struct{}
 	close(out)
 }
 
-func eventToTeaMsg(ev Event, index map[string]TaskSpec) (tea.Msg, bool) {
+func eventToTeaMsg(ev Event) (tea.Msg, bool) {
 	switch e := ev.(type) {
 	case TaskStarted:
-		return taskStartedMsg{ID: e.ID, At: e.At, Spec: index[e.ID], Reason: e.Reason}, true
+		return taskStartedMsg{ID: e.ID, At: e.At}, true
 	case TaskLog:
 		return taskOutputMsg{ID: e.ID, Line: e.Line}, true
 	case TaskProgress:
@@ -151,27 +133,27 @@ func eventToTeaMsg(ev Event, index map[string]TaskSpec) (tea.Msg, bool) {
 	}
 }
 
-func validateSpecs(specs []TaskSpec) error {
+func validateSpecs(specs []taskSpec) error {
 	ids := make(map[string]struct{}, len(specs))
 	for i := range specs {
 		spec := &specs[i]
-		if spec.ID == "" {
-			return fmt.Errorf("clui: task title %q missing ID", spec.Title)
+		if spec.id == "" {
+			return fmt.Errorf("clui: task title %q missing ID", spec.title)
 		}
-		if _, exists := ids[spec.ID]; exists {
-			return fmt.Errorf("clui: duplicate task ID %q", spec.ID)
+		if _, exists := ids[spec.id]; exists {
+			return fmt.Errorf("clui: duplicate task ID %q", spec.id)
 		}
 		if spec.question != nil {
 			if err := validateQuestionSpec(spec.question); err != nil {
 				return err
 			}
-		} else if spec.Run == nil {
-			return fmt.Errorf("clui: task %q missing Run function", spec.ID)
+		} else if spec.run == nil {
+			return fmt.Errorf("clui: task %q missing Run function", spec.id)
 		}
-		if spec.MaxAttempts < 1 {
-			spec.MaxAttempts = 1
+		if spec.maxAttempts < 1 {
+			spec.maxAttempts = 1
 		}
-		ids[spec.ID] = struct{}{}
+		ids[spec.id] = struct{}{}
 	}
 	return nil
 }

@@ -11,12 +11,12 @@ import (
 // TestModelViewLifecycle drives the Bubble Tea model through a full run using
 // the v2 API (View returns tea.View) to confirm rendering and message handling
 // still work after the charm.land v2 migration. The model never invokes
-// TaskSpec.Run, so specs here only need IDs.
+// taskSpec.run, so specs here only need IDs.
 func TestModelViewLifecycle(t *testing.T) {
 	updates := make(chan tea.Msg, 16)
-	specs := []TaskSpec{
-		{ID: "alpha", Title: "Alpha"},
-		{ID: "beta", Title: "Beta", Consumes: []TaskKey{"x"}},
+	specs := []taskSpec{
+		{id: "alpha", title: "Alpha"},
+		{id: "beta", title: "Beta", consumes: []TaskKey{"x"}},
 	}
 	m := newModel(specs, defaultOptions(), updates, nil)
 
@@ -55,7 +55,7 @@ func TestModelRendersPolishedUI(t *testing.T) {
 	updates := make(chan tea.Msg, 16)
 	opts := defaultOptions()
 	opts.Title = "Demo"
-	m := newModel([]TaskSpec{{ID: "alpha", Title: "Alpha step"}}, opts, updates, nil)
+	m := newModel([]taskSpec{{id: "alpha", title: "Alpha step"}}, opts, updates, nil)
 
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	m.Update(taskStartedMsg{ID: "alpha", At: time.Now()})
@@ -84,7 +84,7 @@ func TestModelRendersPolishedUI(t *testing.T) {
 	custom.StatusBar = func(summary RunSummary) string {
 		return "custom-status"
 	}
-	cm := newModel([]TaskSpec{{ID: "alpha", Title: "Alpha"}}, custom, updates, nil)
+	cm := newModel([]taskSpec{{id: "alpha", title: "Alpha"}}, custom, updates, nil)
 	cm.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	cm.Update(taskStartedMsg{ID: "alpha", At: time.Now()})
 	if v := cm.View().Content; !strings.Contains(v, "custom-status") {

@@ -7,18 +7,10 @@ import (
 	"os"
 )
 
-// runConsole drives a run without the Bubble Tea UI, streaming lifecycle
-// events to stdout/stderr. It is the engine behind WithTUI(false).
-func runConsole(ctx context.Context, specs []TaskSpec, opts Options) error {
-	h, err := startConsoleRuntime(ctx, specs, opts)
-	if err != nil {
-		return err
-	}
-	return h.Wait()
-}
-
 // startConsoleRuntime wires the engine to the console view and starts both.
-func startConsoleRuntime(ctx context.Context, specs []TaskSpec, config Options) (*runHandle, error) {
+// It is the runtime behind WithTUI(false): lifecycle events stream to
+// stdout/stderr in a compact, human-friendly format.
+func startConsoleRuntime(ctx context.Context, specs []taskSpec, config Options) (*runHandle, error) {
 	bus := newEventBus()
 	consoleCh := bus.subscribe(256)
 

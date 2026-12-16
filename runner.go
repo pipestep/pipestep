@@ -2,65 +2,46 @@ package clui
 
 import (
 	"context"
-	"sync"
 )
 
-// Runner abstracts the execution of task specs so callers can replace the UI in tests.
+// Runner executes pipelines. [NewRunner] returns an instance you own — safe
+// to inject into dependency containers (samber/do, wire, ...) and to share
+// across concurrent tests. There is no global runner.
 type Runner interface {
-	Run(ctx context.Context, specs []TaskSpec, opts ...Option) error
+	// Start validates and begins a run, returning immediately.
+	Start(ctx context.Context, p *Pipeline, opts ...Option) (Handle, error)
+	// Run validates, begins, and blocks until a run finishes.
+	Run(ctx context.Context, p *Pipeline, opts ...Option) error
 }
 
-type runnerFunc func(ctx context.Context, specs []TaskSpec, opts ...Option) error
-
-func (fn runnerFunc) Run(ctx context.Context, specs []TaskSpec, opts ...Option) error {
-	return fn(ctx, specs, opts...)
-}
-
-var runnerMu = struct {
-	sync.RWMutex
-	current Runner
-}{}
-
-func init() {
-	runnerMu.Lock()
-	runnerMu.current = runnerFunc(RunTasksUI)
-	runnerMu.Unlock()
+type defaultRunner struct {
+	defaults []Option
 }
 
 // NewRunner returns a Runner that applies the given default options before
-// any caller-provided options. Unlike SetRunner, this is a value you own:
-// safe to inject into dependency containers (samber/do, wire, ...) and to
-// share across concurrent tests without global state.
+// any caller-provided options:
 //
 //	runner := clui.NewRunner(clui.WithTitle("PF Pipeline"))
 //	do.ProvideValue[clui.Runner](container, runner)
 func NewRunner(defaults ...Option) Runner {
-	return runnerFunc(func(ctx context.Context, specs []TaskSpec, opts ...Option) error {
-		combined := make([]Option, 0, len(defaults)+len(opts))
-		combined = append(combined, defaults...)
-		combined = append(combined, opts...)
-		return RunTasksUI(ctx, specs, combined...)
-	})
+	return defaultRunner{defaults: append([]Option(nil), defaults...)}
 }
 
-// SetRunner swaps the global runner used by AttachToCommand. Returns a restore func.
-func SetRunner(r Runner) func() {
-	if r == nil {
-		panic("clui: runner cannot be nil")
-	}
-	runnerMu.Lock()
-	prev := runnerMu.current
-	runnerMu.current = r
-	runnerMu.Unlock()
-	return func() {
-		runnerMu.Lock()
-		runnerMu.current = prev
-		runnerMu.Unlock()
-	}
+func (r defaultRunner) Start(ctx context.Context, p *Pipeline, opts ...Option) (Handle, error) {
+	return p.Start(ctx, mergeOptions(r.defaults, opts)...)
 }
 
-func currentRunner() Runner {
-	runnerMu.RLock()
-	defer runnerMu.RUnlock()
-	return runnerMu.current
+func (r defaultRunner) Run(ctx context.Context, p *Pipeline, opts ...Option) error {
+	h, err := r.Start(ctx, p, opts...)
+	if err != nil {
+		return err
+	}
+	return h.Wait()
+}
+
+func mergeOptions(defaults, overrides []Option) []Option {
+	combined := make([]Option, 0, len(defaults)+len(overrides))
+	combined = append(combined, defaults...)
+	combined = append(combined, overrides...)
+	return combined
 }

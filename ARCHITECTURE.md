@@ -4,43 +4,41 @@ This document describes the structure, data flow, and integration points for the
 
 ## High-Level Overview
 
-- Go library for orchestrating task pipelines inside a Bubble Tea TUI or plain console, with progress, logging, and interactive prompts.
-- Work units are expressed as `TaskSpec` structs or simplified `Step` builders that share data through typed keys and a central result store.
-- A controller schedules tasks (sequentially or in parallel), captures stdout/stderr output, and streams updates to the UI model for rendering.
+- Go library for orchestrating step pipelines inside a Bubble Tea TUI or plain console, with progress, logging, and interactive prompts.
+- Work units are `Step` values that share data through typed keys (`Key[T]`) and a central result store.
+- A controller schedules steps (sequentially or in parallel), captures stdout/stderr output, and publishes lifecycle events to views for rendering.
 - Options, theming, console writers, and prompters are pluggable so the host application can tune look, feel, and interaction patterns.
-- Cobra integration and examples (`examples/...`) show how to embed the runner inside real CLI commands.
+- Cobra binding and examples (`examples/...`) show how to embed the runner inside real CLI commands.
 
 ## Runtime Entrypoints
 
-- `Pipeline.Start` / `clui.Start` (`pipeline.go`, `runtime.go`) is the recommended entrypoint: it validates the graph via `Plan`, applies option overrides, wires the controller to a view (TUI or console), and returns a `Handle` immediately.
-- `RunTasksUI` / `RunSteps` / `clui.Run` remain available for the legacy path: they run the older, lighter `validateSpecs` checks (IDs, duplicates, `Run` presence, retry limits) without graph validation.
-- `Pipeline.Plan` (`plan.go`) performs the strict graph checks — duplicate IDs, dangling `Consumes` keys (with did-you-mean suggestions), keys produced by multiple steps, self-dependencies, and cycles — so wiring mistakes fail before any work starts instead of hanging at runtime. `Plan.Render` prints a human-readable preview (dry-run support).
-- To mix questions with tasks manually, wrap each `QuestionSpec` with `QuestionTask` before appending it to the `TaskSpec` slice.
+- `Pipeline.Start` / `clui.Start` (`pipeline.go`, `runtime.go`) is the entrypoint: it validates the graph via `Plan`, applies option overrides, wires the controller to a view (TUI or console), and returns a `Handle` immediately. `clui.Run` is `Start` + `Wait` sugar.
+- `Pipeline.Plan` (`plan.go`) performs the graph checks — duplicate IDs, dangling `consumes` keys (with did-you-mean suggestions), keys produced by multiple steps, self-dependencies, and cycles — so wiring mistakes fail before any work starts instead of hanging at runtime. `Plan.Render` prints a human-readable preview (dry-run support).
+- Questions join the same graph: `Pipeline.Ask` wraps a `QuestionSpec` as a step, so questions participate in dependency validation like any other work.
 - `startRuntime` picks the view: `startTUIRuntime` (Bubble Tea program + event bridge) or `startConsoleRuntime` (event loop printing to stdout/stderr). Both return the same `Handle` type.
 
 ## Task & Data Model
 
-- `TaskSpec` (`task.go`) is the core contract for work units. It declares dependency keys, produced keys, retry and grouping hints, and a `TaskRunner` that receives a read-only `TaskInputs` view plus a `TaskReporter`.
-- Typed keys (`task.go`) provide compile-time safety when shuttling values: helpers such as `Key[T].Set`, `MustFromStep`, and `With` reduce casting boilerplate.
-- Results are maps keyed by `TaskKey`, with builders (`task.go`) to assemble outputs fluently.
+- `Step` (`steps.go`) is the public work unit: ID, run function, typed needs/provides, and hints (title, group, retries, timeout, continue-on-error). Its fields are private — `NewStep` plus the `Step*` option helpers are the only construction path.
+- `taskSpec` (`task.go`) is the internal, engine-facing form of a step (`stepsToSpecs` converts). It is not exported; the engine never sees `Step` directly.
+- Typed keys (`task.go`) provide compile-time safety when shuttling values: `Key[T].Set`, `FromStep`, `MustFromStep`, `From`, `MustFrom`. Raw `TaskKey` values work with the same options for untyped data.
+- Results are `TaskResult` maps keyed by `TaskKey`; steps record outputs through their `StepContext`, which materializes them when the step finishes.
 - A thread-safe `resultStore` (`store.go`) tracks produced values and supports dependency checks.
 
 ## Questions & Interactive Prompts
 
-- `QuestionSpec` mirrors tasks but wraps interactive flows (`questions.go`). A `QuestionRunner` inspects prior results and returns new outputs and log summaries.
-- `HuhQuestion` bridges to Charm’s `huh` forms, while helpers such as `ConfirmQuestion` and `TextQuestion` expose common prompt types with optional validators and typed key variants.
-- Question specs inherit the same dependency/production semantics as tasks and are wrapped via `QuestionTask` when interleaved.
+- `QuestionSpec` (`questions.go`) mirrors steps but wraps interactive flows. Its run function receives a snapshot of results produced so far (`TaskResult`) and returns new outputs plus log summary lines.
+- `Confirm`, `Text`, and `SelectQuestion` build the common prompt types on top of `HuhQuestion`; `HuhQuestion` is the escape hatch that hands back a raw `*huh.Form` plus a collector.
+- Questions inherit the same dependency/production semantics as steps and are interleaved via `Pipeline.Ask`.
 
 ## Step Abstraction & Pipeline Builder
 
-- `Step` (`steps.go`) wraps `TaskSpec` creation for simpler flows. `NewStep` plus option builders configure titles, dependencies, produced keys, grouping, retries, and error tolerance.
-- `StepContext` offers ergonomic helpers for logging, progress, JSON output, and value access, and materializes outputs as a `TaskResult`.
-- `RunSteps` converts steps to specs and delegates to the main runner.
-- `Pipeline` (`pipeline.go`) is a fluent builder for sequencing steps and questions, with `Run` executing them directly.
+- `StepContext` offers ergonomic helpers for logging, progress, JSON output, and typed value access, and materializes outputs as a `TaskResult`. `NewTestStepContext` seeds one with results for unit-testing step functions in isolation.
+- `Pipeline` (`pipeline.go`) is the builder: `Step` appends work, `Ask` appends questions, `Plan` validates, `Start` executes. `NewStep` builds reusable step definitions.
 
 ## Configuration, Theming, and Writers
 
-- `Options` control execution mode, log retention, theme, status bar, title, auto-exit, TUI toggle, height, prompter, and console writer (`options.go`).
+- `Options` control execution mode, log retention, theme, status bar, title, auto-exit, TUI toggle, alt screen, height, prompter, and console writer (`options.go`).
 - `DefaultTheme` (`theme.go`) defines lipgloss styles for list panes, viewport, divider, status bar, and per-status colors.
 - `ConsoleWriter` abstraction (`writer.go`) prints colorized messages, renders JSON with syntax highlighting, and supports error/warning helpers.
 - `ContextWithWriter` allows callers to inject custom writers for tests or customization.
@@ -51,8 +49,8 @@ This document describes the structure, data flow, and integration points for the
 - `Run` loops until all tasks finish or context cancels, reacting to controller events and rescheduling as dependencies resolve. Deferred cleanup order: unblock task goroutines (`stopped`), publish the aggregated result, then close the event bus.
 - Task goroutines deliver internal events through `deliverEvent`, which drops events once the run loop has exited — cancelling a run never wedges a task goroutine on an unread channel.
 - Sequential and parallel schedulers ensure prerequisites and group constraints are met before launching a task.
-- `startTask` wraps each `TaskSpec.Run` with captured stdout/stderr (via `capture.go`) and progress reporting. When `TaskSpec.Timeout` (set via `StepTimeout`) is positive, each attempt gets a fresh `context.WithTimeout`; a deadline expiry fails the step rather than counting as a user cancellation.
-- Failures trigger retries up to `MaxAttempts`, logging retry diagnostics. Question tasks pause the Bubble Tea program, run interactive prompts, summarize answers, then resume the UI.
+- `startTask` wraps each `taskSpec.run` with captured stdout/stderr (via `capture.go`) and progress reporting. When `taskSpec.timeout` (set via `StepTimeout`) is positive, each attempt gets a fresh `context.WithTimeout`; a deadline expiry fails the step rather than counting as a user cancellation.
+- Failures trigger retries up to `maxAttempts`, logging retry diagnostics. Question steps pause the Bubble Tea program, run interactive prompts, summarize answers, then resume the UI.
 - Task failures are recorded as `*StepError` (`errors.go`) carrying the step's ID and title; the run result is an `errors.Join` of those. `Summary` and `Results` expose mutex-guarded snapshots for external observers (`Handle.State`, `Handle.Results`).
 - When the UI exits first, the controller cancels outstanding tasks and surfaces aggregated errors.
 
@@ -61,7 +59,7 @@ This document describes the structure, data flow, and integration points for the
 - The engine publishes domain events (`events.go`): `RunStarted`, `TaskStarted`, `TaskProgress`, `TaskLog`, `TaskDiagnostic`, `TaskFinished`, `RunFinished`.
 - `eventBus` fans events out to buffered subscriber channels without ever blocking the run; slow subscribers have events dropped rather than stalling execution. Subscribers: the TUI bridge, the console loop, and each `Handle.Events()` tap.
 - TUI mode bridges events to the model via `forwardEvents`/`eventToTeaMsg` (`runtime.go`), which translate engine events into the `tea.Msg` values the model already handles — the model never sees engine internals. Inline question sessions remain the one tea-native message path (`teaUpdates` on the controller).
-- Console mode (`console_runner.go`) subscribes to the same bus and prints a compact line per lifecycle event; `runConsole` is a thin wrapper that starts the runtime and waits.
+- Console mode (`console_runner.go`) subscribes to the same bus and prints a compact line per lifecycle event.
 - `Handle` (`handle.go`) is the public control surface: `Wait`, `Done`, `Cancel`, `Results`, `State`, `Events`. One implementation (`runHandle`) serves both modes.
 
 ## UI Model & Rendering
@@ -75,25 +73,26 @@ This document describes the structure, data flow, and integration points for the
 
 ## Console Mode
 
-- Even without TUI, the same controller and event bus drive execution. `startConsoleRuntime` subscribes a console loop to the bus and prints concise markers for task lifecycle events, including progress percentages and failure reasons; `runConsole` starts it and waits.
+- Even without TUI, the same controller and event bus drive execution. `startConsoleRuntime` subscribes a console loop to the bus and prints concise markers for task lifecycle events, including progress percentages and failure reasons.
 - It guarantees the controller shuts down cleanly and propagates aggregated errors (`*StepError` joined).
 
 ## Prompter Infrastructure
 
-- A pluggable `Prompter` interface (`prompter.go`) is available to tasks and integrations.
-- The default implementation presents numbered menus on stdin/stdout and supports both numeric and textual selection.
-- Global accessors allow overriding the default or attaching a prompter to a specific context, while `PromptSelect` respects the context-scoped prompter.
+- A pluggable `Prompter` interface (`prompter.go`) is available to steps and integrations via the context.
+- The default implementation (`NewStdPrompter`) presents numbered menus on stdin/stdout and supports both numeric and textual selection.
+- Attach a prompter to a context with `ContextWithPrompter`, retrieve it with `PrompterFromContext`, or override it per run with `WithPrompter`.
 
 ## Auxiliary Infrastructure
 
 - `captureTaskOutput` temporarily redirects `os.Stdout` and `os.Stderr` into pipes, streaming lines back into controller events while guarding against concurrent redirection.
-- Messaging types (started, output, progress, finished, diagnostics, executor status) are defined in `messages.go` and drive both UI and console rendering.
+- Messaging types (started, output, progress, finished, diagnostics, executor status) are defined in `messages.go` and drive TUI rendering.
 - `taskStatus` in `status.go` standardizes state transitions.
-- A global `Runner` interface and `SetRunner` allow swapping implementations, which the Cobra helpers consult (`runner.go`).
-- `AttachSteps`, `AttachToCommand`, and `AttachPipelineToCommand` decorate Cobra commands, resolve specs from providers, and hand them to the current runner before invoking original `RunE` handlers (`cobra.go`).
+- `Runner` (`runner.go`) executes pipelines; `NewRunner(defaults...)` returns a value you own — injectable, no global state.
+- `Bind` (`cobra.go`) decorates a Cobra command with a pipeline builder: build on invocation, validate, run, then hand control back to the original `RunE`.
 
 ## Examples
 
 - `examples/pipeline` demonstrates a themed end-to-end pipeline with `huh` questions, custom theme, status bar, and typed keys.
 - `examples/console` shows a console-only flow with logging and JSON output.
-- `examples/cobra` illustrates Cobra command wiring that mixes steps and interactive approval paths.
+- `examples/cobra` illustrates Cobra command wiring via `clui.Bind` that mixes steps and interactive approval paths.
+- `examples/handle` demonstrates plan → start → events → typed results.

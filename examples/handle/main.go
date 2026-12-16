@@ -28,18 +28,18 @@ func main() {
 	pipeline := clui.NewPipeline()
 	pipeline.Step("fetch", fetch,
 		clui.StepTitle("Fetch data"),
-		clui.StepProvidesKeys(rawKey),
+		clui.StepProvides(rawKey),
 	)
 	pipeline.Step("process", process,
 		clui.StepTitle("Process data"),
-		clui.StepNeedsKeys(rawKey),
-		clui.StepProvidesKeys(processedKey),
+		clui.StepNeeds(rawKey),
+		clui.StepProvides(processedKey),
 		clui.StepTimeout(2*time.Second),
 	)
 	pipeline.Step("publish", publish,
 		clui.StepTitle("Publish results"),
-		clui.StepNeedsKeys(processedKey),
-		clui.StepProvidesKeys(publishedKey),
+		clui.StepNeeds(processedKey),
+		clui.StepProvides(publishedKey),
 	)
 
 	// 1. Plan first: wiring mistakes (typos, cycles, duplicates) fail here

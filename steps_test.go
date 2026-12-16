@@ -10,28 +10,37 @@ type noopReporter struct{}
 
 func (noopReporter) Progress(float64, string) {}
 
+// runSpec executes one spec directly against a fresh result store seeded
+// with seed, returning whatever the step produced.
+func runSpec(t *testing.T, spec taskSpec, seed TaskResult) TaskResult {
+	t.Helper()
+	store := newResultStore()
+	if len(seed) > 0 {
+		store.Set(seed)
+	}
+	sc := newStepContext(context.Background(), store, noopReporter{})
+	if err := spec.run(context.Background(), sc); err != nil {
+		t.Fatalf("step %q run error: %v", spec.id, err)
+	}
+	return sc.Result()
+}
+
 func TestStepConversionAndExecution(t *testing.T) {
+	tokenKey := NewKey[string]("token")
+
 	steps := []Step{
-		{
-			ID: "produce-data",
-			Run: func(ctx context.Context, sc *StepContext) error {
-				sc.Progress(0.5, "halfway")
-				sc.Set("token", "abc")
-				return nil
-			},
-		},
-		{
-			ID:    "consume-data",
-			Title: "Consume",
-			Needs: []string{"token"},
-			Run: func(ctx context.Context, sc *StepContext) error {
-				value := StepMustAs[string](sc, "token")
-				if value != "abc" {
-					t.Fatalf("expected token to be abc, got %s", value)
-				}
-				return nil
-			},
-		},
+		NewStep("produce-data", func(ctx context.Context, sc *StepContext) error {
+			sc.Progress(0.5, "halfway")
+			tokenKey.Set(sc, "abc")
+			return nil
+		}),
+		NewStep("consume-data", func(ctx context.Context, sc *StepContext) error {
+			value := tokenKey.MustFromStep(sc)
+			if value != "abc" {
+				t.Fatalf("expected token to be abc, got %s", value)
+			}
+			return nil
+		}, StepTitle("Consume"), StepNeeds(tokenKey)),
 	}
 
 	specs, err := stepsToSpecs(steps)
@@ -42,37 +51,31 @@ func TestStepConversionAndExecution(t *testing.T) {
 		t.Fatalf("expected 2 specs, got %d", len(specs))
 	}
 
-	if specs[0].Title != "Produce Data" {
-		t.Fatalf("expected derived title, got %q", specs[0].Title)
+	if specs[0].title != "Produce Data" {
+		t.Fatalf("expected derived title, got %q", specs[0].title)
 	}
-	if got := len(specs[1].Consumes); got != 1 || specs[1].Consumes[0] != ("token") {
-		t.Fatalf("expected consumes token, got %+v", specs[1].Consumes)
-	}
-
-	firstResult, err := specs[0].Run(context.Background(), NewTaskInputs(nil), noopReporter{})
-	if err != nil {
-		t.Fatalf("first step run error: %v", err)
-	}
-	if firstResult[TaskKey("token")] != "abc" {
-		t.Fatalf("expected output token abc, got %#v", firstResult[TaskKey("token")])
+	if got := len(specs[1].consumes); got != 1 || specs[1].consumes[0] != tokenKey.TaskKey() {
+		t.Fatalf("expected consumes token, got %+v", specs[1].consumes)
 	}
 
-	secondInputs := NewTaskInputs(firstResult)
-	if _, err := specs[1].Run(context.Background(), secondInputs, noopReporter{}); err != nil {
-		t.Fatalf("second step run error: %v", err)
+	firstResult := runSpec(t, specs[0], nil)
+	if firstResult[tokenKey.TaskKey()] != "abc" {
+		t.Fatalf("expected output token abc, got %#v", firstResult[tokenKey.TaskKey()])
 	}
+
+	runSpec(t, specs[1], firstResult)
 }
 
-func TestRunStepsEmpty(t *testing.T) {
-	err := RunSteps(context.Background(), nil)
-	if err == nil {
+func TestStepsToSpecsEmpty(t *testing.T) {
+	if _, err := stepsToSpecs(nil); err == nil {
 		t.Fatal("expected error for empty step slice")
 	}
 }
 
 func TestStepQuestionConversion(t *testing.T) {
-	q := ConfirmQuestion("confirm", "Confirm", "answer", "Continue?", true)
-	specs, err := stepsToSpecs([]Step{StepQuestion(q)})
+	answerKey := NewKey[bool]("answer")
+	q := Confirm("confirm", "Confirm", answerKey, "Continue?", true)
+	specs, err := stepsToSpecs([]Step{stepQuestion(q)})
 	if err != nil {
 		t.Fatalf("stepsToSpecs error: %v", err)
 	}
@@ -83,8 +86,8 @@ func TestStepQuestionConversion(t *testing.T) {
 	if spec.question == nil {
 		t.Fatal("expected question task")
 	}
-	if spec.ID != q.ID {
-		t.Fatalf("expected spec ID %q, got %q", q.ID, spec.ID)
+	if spec.id != q.id {
+		t.Fatalf("expected spec ID %q, got %q", q.id, spec.id)
 	}
 }
 
@@ -126,24 +129,24 @@ func (r *recordingWriter) ErrorErr(message string, err error) {
 
 func TestStepContextUsesCustomWriter(t *testing.T) {
 	writer := &recordingWriter{}
-	steps := []Step{
-		{
-			ID: "log",
-			Run: func(ctx context.Context, sc *StepContext) error {
-				sc.Success("all good")
-				sc.Info("processing")
-				sc.InfoJSON("state", map[string]int{"count": 1})
-				sc.Warn("heads up")
-				sc.WarnErr("nearly", fmt.Errorf("oops"))
-				sc.Error("failure imminent")
-				sc.ErrorErr("fail", fmt.Errorf("boom"))
-				return nil
-			},
-		},
-	}
+	p := NewPipeline()
+	p.Step("log", func(ctx context.Context, sc *StepContext) error {
+		sc.Success("all good")
+		sc.Info("processing")
+		sc.InfoJSON("state", map[string]int{"count": 1})
+		sc.Warn("heads up")
+		sc.WarnErr("nearly", fmt.Errorf("oops"))
+		sc.Error("failure imminent")
+		sc.ErrorErr("fail", fmt.Errorf("boom"))
+		return nil
+	})
 
-	if err := RunSteps(context.Background(), steps, WithTUI(false), WithConsoleWriter(writer)); err != nil {
-		t.Fatalf("RunSteps error: %v", err)
+	h, err := p.Start(context.Background(), WithTUI(false), WithConsoleWriter(writer))
+	if err != nil {
+		t.Fatalf("Start error: %v", err)
+	}
+	if err := h.Wait(); err != nil {
+		t.Fatalf("Wait error: %v", err)
 	}
 
 	if len(writer.success) != 1 || writer.success[0] != "all good" {
@@ -172,7 +175,7 @@ func TestTypedKeysFlow(t *testing.T) {
 			tokenKey.Set(sc, "abc")
 			countKey.Set(sc, 7)
 			return nil
-		}, StepProvidesKeys(tokenKey, countKey)),
+		}, StepProvides(tokenKey, countKey)),
 		NewStep("consume", func(ctx context.Context, sc *StepContext) error {
 			token := tokenKey.MustFromStep(sc)
 			if token != "abc" {
@@ -183,7 +186,7 @@ func TestTypedKeysFlow(t *testing.T) {
 				t.Fatalf("expected count 7, got %d", count)
 			}
 			return nil
-		}, StepNeedsKeys(tokenKey, countKey)),
+		}, StepNeeds(tokenKey, countKey)),
 	}
 
 	specs, err := stepsToSpecs(steps)
@@ -191,45 +194,41 @@ func TestTypedKeysFlow(t *testing.T) {
 		t.Fatalf("stepsToSpecs error: %v", err)
 	}
 
-	if got := len(specs[0].Produces); got != 2 {
+	if got := len(specs[0].produces); got != 2 {
 		t.Fatalf("expected typed produces, got %d", got)
 	}
-	if specs[0].Produces[0] != tokenKey.TaskKey() && specs[0].Produces[1] != tokenKey.TaskKey() {
-		t.Fatalf("typed produce missing token key: %+v", specs[0].Produces)
+	if specs[0].produces[0] != tokenKey.TaskKey() && specs[0].produces[1] != tokenKey.TaskKey() {
+		t.Fatalf("typed produce missing token key: %+v", specs[0].produces)
 	}
 
-	result, err := specs[0].Run(context.Background(), NewTaskInputs(nil), noopReporter{})
-	if err != nil {
-		t.Fatalf("produce run error: %v", err)
-	}
+	result := runSpec(t, specs[0], nil)
 	if val, ok := result[tokenKey.TaskKey()].(string); !ok || val != "abc" {
 		t.Fatalf("expected result abc, got %#v", result[tokenKey.TaskKey()])
 	}
-	if _, err := specs[1].Run(context.Background(), NewTaskInputs(result), noopReporter{}); err != nil {
-		t.Fatalf("consume run error: %v", err)
-	}
+	runSpec(t, specs[1], result)
 }
 
-func TestResultBuilder(t *testing.T) {
+func TestNewTestStepContext(t *testing.T) {
 	alphaKey := NewKey[string]("alpha")
 	legacyKey := TaskKey("legacy")
 
-	result := NewResultBuilder().
-		With(alphaKey, "value").
-		With(legacyKey, 42).
-		Build()
-	if got := result[alphaKey.TaskKey()]; got != "value" {
-		t.Fatalf("expected alpha value, got %#v", got)
+	sc := NewTestStepContext(TaskResult{
+		alphaKey.TaskKey(): "value",
+		legacyKey:          42,
+	})
+	if got := alphaKey.MustFromStep(sc); got != "value" {
+		t.Fatalf("expected seeded alpha value, got %q", got)
 	}
-	if got := result[legacyKey]; got != 42 {
-		t.Fatalf("expected legacy value, got %#v", got)
+	if got, ok := sc.get(legacyKey); !ok || got != 42 {
+		t.Fatalf("expected seeded legacy value, got %#v (ok=%v)", got, ok)
+	}
+	if _, ok := NewKey[string]("missing").FromStep(sc); ok {
+		t.Fatal("expected missing key to report false")
 	}
 
-	lazy := BuildResult(func(b *ResultBuilder) {
-		b.With(alphaKey, "next")
-	})
-	if got := lazy[alphaKey.TaskKey()]; got != "next" {
-		t.Fatalf("expected build result to record value, got %#v", got)
+	alphaKey.Set(sc, "next")
+	if got := sc.Result()[alphaKey.TaskKey()]; got != "next" {
+		t.Fatalf("expected recorded output, got %#v", got)
 	}
 }
 
@@ -242,7 +241,7 @@ func TestStepExecutionHints(t *testing.T) {
 		StepGroup("deploy"),
 		StepRetries(3),
 		StepContinueOnError(),
-		StepProvidesKeys(doneKey),
+		StepProvides(doneKey),
 	)
 
 	specs, err := stepsToSpecs([]Step{step})
@@ -253,13 +252,13 @@ func TestStepExecutionHints(t *testing.T) {
 		t.Fatalf("expected 1 spec, got %d", len(specs))
 	}
 	spec := specs[0]
-	if spec.Group != "deploy" {
-		t.Fatalf("expected group deploy, got %q", spec.Group)
+	if spec.group != "deploy" {
+		t.Fatalf("expected group deploy, got %q", spec.group)
 	}
-	if spec.MaxAttempts != 3 {
-		t.Fatalf("expected max attempts 3, got %d", spec.MaxAttempts)
+	if spec.maxAttempts != 3 {
+		t.Fatalf("expected max attempts 3, got %d", spec.maxAttempts)
 	}
-	if !spec.ContinueOnError {
+	if !spec.continueOnError {
 		t.Fatalf("expected continue on error to be true")
 	}
 }

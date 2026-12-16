@@ -9,36 +9,38 @@ import (
 	"charm.land/huh/v2"
 )
 
-// QuestionSpec declares an interactive prompt that can be interleaved with tasks.
+// QuestionSpec declares an interactive prompt that can be interleaved with
+// steps. Build one with [Confirm], [Text], [SelectQuestion], or [HuhQuestion]
+// and append it to a pipeline with [Pipeline.Ask].
 type QuestionSpec struct {
-	ID          string
-	Title       string
-	Description string
-	Consumes    []TaskKey
-	Produces    []TaskKey
-	Run         QuestionRunner
-
+	id            string
+	title         string
+	description   string
+	consumes      []TaskKey
+	produces      []TaskKey
+	run           questionRunner
 	inlineBuilder inlineFormBuilder
 }
 
-// QuestionRunner renders the prompt, waits for user input, and returns any produced values
-// along with summary lines to append to the task log.
-type QuestionRunner func(ctx context.Context, in TaskInputs) (TaskResult, []string, error)
+type questionRunner func(ctx context.Context, in TaskResult) (TaskResult, []string, error)
 
-type inlineFormBuilder func(ctx context.Context, in TaskInputs) (*huh.Form, func() (TaskResult, []string, error), error)
+type inlineFormBuilder func(ctx context.Context, in TaskResult) (*huh.Form, func() (TaskResult, []string, error), error)
 
-// HuhQuestion builds a QuestionSpec from a function that configures and runs a huh.Form.
+// HuhQuestion builds a QuestionSpec from a function that configures a
+// huh.Form. The builder receives a snapshot of the results produced so far
+// (read them with Key.From) and returns the form plus a collector that
+// translates the answers into a TaskResult and log summary lines.
 func HuhQuestion(
 	id, title string,
 	produces []TaskKey,
-	builder func(ctx context.Context, in TaskInputs) (*huh.Form, func() (TaskResult, []string, error), error),
+	builder func(ctx context.Context, in TaskResult) (*huh.Form, func() (TaskResult, []string, error), error),
 ) QuestionSpec {
 	return QuestionSpec{
-		ID:            id,
-		Title:         title,
-		Produces:      produces,
+		id:            id,
+		title:         title,
+		produces:      produces,
 		inlineBuilder: builder,
-		Run: func(ctx context.Context, in TaskInputs) (TaskResult, []string, error) {
+		run: func(ctx context.Context, in TaskResult) (TaskResult, []string, error) {
 			form, gather, err := builder(ctx, in)
 			if err != nil {
 				return nil, nil, err
@@ -61,11 +63,11 @@ func validateQuestionSpec(spec *QuestionSpec) error {
 	if spec == nil {
 		return fmt.Errorf("clui: question spec is nil")
 	}
-	if spec.ID == "" {
+	if spec.id == "" {
 		return fmt.Errorf("clui: question missing ID")
 	}
-	if spec.Run == nil {
-		return fmt.Errorf("clui: question %s missing Run function", spec.ID)
+	if spec.run == nil {
+		return fmt.Errorf("clui: question %s missing Run function", spec.id)
 	}
 	return nil
 }
@@ -75,8 +77,8 @@ func questionSummary(spec *QuestionSpec, result TaskResult) []string {
 		return []string{"No answers recorded."}
 	}
 	lines := make([]string, 0, len(result))
-	if len(spec.Produces) > 0 {
-		for _, key := range spec.Produces {
+	if len(spec.produces) > 0 {
+		for _, key := range spec.produces {
 			if val, ok := result[key]; ok {
 				lines = append(lines, fmt.Sprintf("%s = %v", key, val))
 			}
@@ -127,9 +129,11 @@ func ConfirmValidate(validate func(bool) error) ConfirmOption {
 	}
 }
 
-// ConfirmQuestion creates a boolean prompt that stores the answer under key.
-func ConfirmQuestion(id, title string, key TaskKey, prompt string, defaultValue bool, opts ...ConfirmOption) QuestionSpec {
-	return HuhQuestion(id, title, []TaskKey{key}, func(ctx context.Context, in TaskInputs) (*huh.Form, func() (TaskResult, []string, error), error) {
+// Confirm creates a boolean prompt that stores the answer under key:
+//
+//	pipeline.Ask(clui.Confirm("approve", "Approval", approvedKey, "Ship it?", true))
+func Confirm(id, title string, key Key[bool], prompt string, defaultValue bool, opts ...ConfirmOption) QuestionSpec {
+	return HuhQuestion(id, title, []TaskKey{key.TaskKey()}, func(ctx context.Context, in TaskResult) (*huh.Form, func() (TaskResult, []string, error), error) {
 		answer := defaultValue
 		field := huh.NewConfirm().
 			Title(prompt).
@@ -142,24 +146,11 @@ func ConfirmQuestion(id, title string, key TaskKey, prompt string, defaultValue 
 
 		form := huh.NewForm(huh.NewGroup(field))
 		collector := func() (TaskResult, []string, error) {
-			result := BuildResult(func(builder *ResultBuilder) {
-				builder.With(key, answer)
-			})
+			result := TaskResult{key.TaskKey(): answer}
 			return result, []string{fmt.Sprintf("%s: %t", prompt, answer)}, nil
 		}
 		return form, collector, nil
 	})
-}
-
-// ConfirmQuestionKey is a typed variant of ConfirmQuestion for boolean keys.
-func ConfirmQuestionKey(id, title string, key Key[bool], prompt string, defaultValue bool, opts ...ConfirmOption) QuestionSpec {
-	return ConfirmQuestion(id, title, key.TaskKey(), prompt, defaultValue, opts...)
-}
-
-// Confirm is the short, typed-first alias for ConfirmQuestion, intended for
-// the happy path: p.Ask(clui.Confirm("approve", "Approval", key, "Ship it?", true)).
-func Confirm(id, title string, key Key[bool], prompt string, defaultValue bool, opts ...ConfirmOption) QuestionSpec {
-	return ConfirmQuestion(id, title, key.TaskKey(), prompt, defaultValue, opts...)
 }
 
 // InputOption customizes the underlying huh.Input field.
@@ -200,9 +191,11 @@ func TextValidate(validate func(string) error) InputOption {
 	}
 }
 
-// TextQuestion creates a single-line text prompt and stores the answer under key.
-func TextQuestion(id, title string, key TaskKey, prompt string, defaultValue string, opts ...InputOption) QuestionSpec {
-	return HuhQuestion(id, title, []TaskKey{key}, func(ctx context.Context, in TaskInputs) (*huh.Form, func() (TaskResult, []string, error), error) {
+// Text creates a single-line text prompt and stores the answer under key:
+//
+//	pipeline.Ask(clui.Text("notes", "Release Notes", notesKey, "Add a note", ""))
+func Text(id, title string, key Key[string], prompt string, defaultValue string, opts ...InputOption) QuestionSpec {
+	return HuhQuestion(id, title, []TaskKey{key.TaskKey()}, func(ctx context.Context, in TaskResult) (*huh.Form, func() (TaskResult, []string, error), error) {
 		answer := defaultValue
 		field := huh.NewInput().
 			Title(prompt).
@@ -219,24 +212,11 @@ func TextQuestion(id, title string, key TaskKey, prompt string, defaultValue str
 			if strings.TrimSpace(display) == "" {
 				display = "(empty)"
 			}
-			result := BuildResult(func(builder *ResultBuilder) {
-				builder.With(key, answer)
-			})
+			result := TaskResult{key.TaskKey(): answer}
 			return result, []string{fmt.Sprintf("%s: %s", prompt, display)}, nil
 		}
 		return form, collector, nil
 	})
-}
-
-// TextQuestionKey is a typed variant of TextQuestion for string keys.
-func TextQuestionKey(id, title string, key Key[string], prompt string, defaultValue string, opts ...InputOption) QuestionSpec {
-	return TextQuestion(id, title, key.TaskKey(), prompt, defaultValue, opts...)
-}
-
-// Text is the short, typed-first alias for TextQuestion, intended for the
-// happy path: p.Ask(clui.Text("name", "Name", key, "Your name?", "")).
-func Text(id, title string, key Key[string], prompt string, defaultValue string, opts ...InputOption) QuestionSpec {
-	return TextQuestion(id, title, key.TaskKey(), prompt, defaultValue, opts...)
 }
 
 // SelectOption customizes the underlying huh.Select field.
@@ -259,10 +239,10 @@ func SelectValidate(validate func(string) error) SelectOption {
 // SelectQuestion creates a single-choice prompt from a list of options and
 // stores the chosen value under key. Each option is both its label and value:
 //
-//	p.Ask(clui.SelectQuestion("target", "Target", targetKey,
+//	pipeline.Ask(clui.SelectQuestion("target", "Target", targetKey,
 //		"Where should we publish?", []string{"staging", "production"}))
 func SelectQuestion(id, title string, key Key[string], prompt string, options []string, opts ...SelectOption) QuestionSpec {
-	return HuhQuestion(id, title, []TaskKey{key.TaskKey()}, func(ctx context.Context, in TaskInputs) (*huh.Form, func() (TaskResult, []string, error), error) {
+	return HuhQuestion(id, title, []TaskKey{key.TaskKey()}, func(ctx context.Context, in TaskResult) (*huh.Form, func() (TaskResult, []string, error), error) {
 		if len(options) == 0 {
 			return nil, nil, fmt.Errorf("clui: select question %q requires at least one option", id)
 		}
@@ -286,9 +266,7 @@ func SelectQuestion(id, title string, key Key[string], prompt string, options []
 			if strings.TrimSpace(display) == "" {
 				display = "(none)"
 			}
-			result := BuildResult(func(builder *ResultBuilder) {
-				builder.With(key, answer)
-			})
+			result := TaskResult{key.TaskKey(): answer}
 			return result, []string{fmt.Sprintf("%s: %s", prompt, display)}, nil
 		}
 		return form, collector, nil

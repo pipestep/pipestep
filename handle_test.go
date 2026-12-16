@@ -28,13 +28,13 @@ func TestStartWaitAndResults(t *testing.T) {
 		countKey.Set(sc, 7)
 		sc.Progress(1, "done")
 		return nil
-	}, StepProvidesKeys(tokenKey, countKey))
+	}, StepProvides(tokenKey, countKey))
 	p.Step("consume", func(ctx context.Context, sc *StepContext) error {
 		if got := tokenKey.MustFromStep(sc); got != "abc" {
 			t.Errorf("expected token abc, got %q", got)
 		}
 		return nil
-	}, StepNeedsKeys(tokenKey))
+	}, StepNeeds(tokenKey))
 
 	h := startConsoleHandle(t, p)
 	if err := h.Wait(); err != nil {
@@ -63,7 +63,7 @@ func TestStartWaitAndResults(t *testing.T) {
 
 func TestStartValidationFailsBeforeWork(t *testing.T) {
 	p := NewPipeline()
-	p.Step("build", noopStep, StepNeeds("missing.key"))
+	p.Step("build", noopStep, StepNeeds(TaskKey("missing.key")))
 
 	h, err := p.Start(context.Background(), WithTUI(false))
 	if err == nil {
@@ -81,7 +81,7 @@ func TestWaitReturnsStepError(t *testing.T) {
 	p.Step("good", func(ctx context.Context, sc *StepContext) error {
 		goodKey.Set(sc, "value")
 		return nil
-	}, StepProvidesKeys(goodKey))
+	}, StepProvides(goodKey))
 	p.Step("bad", func(ctx context.Context, sc *StepContext) error {
 		return errors.New("boom")
 	}, StepTitle("Bad Step"), StepContinueOnError())
@@ -221,7 +221,7 @@ func TestPackageLevelStart(t *testing.T) {
 		p.Step("hello", func(ctx context.Context, sc *StepContext) error {
 			greeting.Set(sc, "hi")
 			return nil
-		}, StepProvidesKeys(greeting))
+		}, StepProvides(greeting))
 	}, WithTUI(false))
 	if err != nil {
 		t.Fatalf("Start error: %v", err)
@@ -238,20 +238,12 @@ func TestNewRunnerAppliesDefaults(t *testing.T) {
 	writer := &recordingWriter{}
 	runner := NewRunner(WithTUI(false), WithConsoleWriter(writer))
 
-	steps := []Step{
-		{
-			ID: "log",
-			Run: func(ctx context.Context, sc *StepContext) error {
-				sc.Info("recorded")
-				return nil
-			},
-		},
-	}
-	specs, err := stepsToSpecs(steps)
-	if err != nil {
-		t.Fatalf("stepsToSpecs error: %v", err)
-	}
-	if err := runner.Run(context.Background(), specs); err != nil {
+	p := NewPipeline()
+	p.Step("log", func(ctx context.Context, sc *StepContext) error {
+		sc.Info("recorded")
+		return nil
+	})
+	if err := runner.Run(context.Background(), p); err != nil {
 		t.Fatalf("runner error: %v", err)
 	}
 	if len(writer.info) == 0 || writer.info[0] != "recorded" {
@@ -265,23 +257,23 @@ func TestQuestionAliases(t *testing.T) {
 	selectKey := NewKey[string]("demo.target")
 
 	confirm := Confirm("confirm", "Confirm", boolKey, "Continue?", true)
-	if confirm.ID != "confirm" {
-		t.Fatalf("expected id confirm, got %q", confirm.ID)
+	if confirm.id != "confirm" {
+		t.Fatalf("expected id confirm, got %q", confirm.id)
 	}
-	if len(confirm.Produces) != 1 || confirm.Produces[0] != boolKey.TaskKey() {
-		t.Fatalf("expected confirm to produce bool key, got %+v", confirm.Produces)
+	if len(confirm.produces) != 1 || confirm.produces[0] != boolKey.TaskKey() {
+		t.Fatalf("expected confirm to produce bool key, got %+v", confirm.produces)
 	}
 
 	text := Text("name", "Name", stringKey, "Your name?", "")
-	if len(text.Produces) != 1 || text.Produces[0] != stringKey.TaskKey() {
-		t.Fatalf("expected text to produce string key, got %+v", text.Produces)
+	if len(text.produces) != 1 || text.produces[0] != stringKey.TaskKey() {
+		t.Fatalf("expected text to produce string key, got %+v", text.produces)
 	}
 
 	selectQ := SelectQuestion("target", "Target", selectKey, "Pick one", []string{"a", "b"})
-	if len(selectQ.Produces) != 1 || selectQ.Produces[0] != selectKey.TaskKey() {
-		t.Fatalf("expected select to produce key, got %+v", selectQ.Produces)
+	if len(selectQ.produces) != 1 || selectQ.produces[0] != selectKey.TaskKey() {
+		t.Fatalf("expected select to produce key, got %+v", selectQ.produces)
 	}
-	if selectQ.Run == nil {
+	if selectQ.run == nil {
 		t.Fatal("expected select question to carry a Run function")
 	}
 }

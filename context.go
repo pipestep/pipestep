@@ -8,7 +8,8 @@ const (
 	prompterContextKey contextKey = "clui.prompter"
 )
 
-// ContextWithPrompter annotates ctx with the provided Prompter so PromptSelect uses it.
+// ContextWithPrompter annotates ctx with the provided Prompter so steps can
+// retrieve it with PrompterFromContext.
 func ContextWithPrompter(ctx context.Context, p Prompter) context.Context {
 	if ctx == nil {
 		ctx = context.Background()

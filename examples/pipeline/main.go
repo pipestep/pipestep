@@ -65,15 +65,15 @@ func main() {
 func configurePipeline(p *clui.Pipeline) {
 	p.Step("fetch", fetchData,
 		clui.StepTitle("Fetch Data"),
-		clui.StepProvidesKeys(rawDataKey),
+		clui.StepProvides(rawDataKey),
 	)
 	p.Step("process", processData,
 		clui.StepTitle("Process"),
-		clui.StepNeedsKeys(rawDataKey),
-		clui.StepProvidesKeys(processedDataKey),
+		clui.StepNeeds(rawDataKey),
+		clui.StepProvides(processedDataKey),
 	)
-	p.Question(buildTargetQuestion())
-	p.Question(clui.ConfirmQuestionKey(
+	p.Ask(buildTargetQuestion())
+	p.Ask(clui.Confirm(
 		"confirm-publish",
 		"Approval",
 		publishApprovalKey,
@@ -81,7 +81,7 @@ func configurePipeline(p *clui.Pipeline) {
 		true,
 		clui.ConfirmDescription("Skip to keep the results for later."),
 	))
-	p.Question(clui.TextQuestionKey(
+	p.Ask(clui.Text(
 		"release-notes",
 		"Release Notes",
 		releaseNotesKey,
@@ -92,7 +92,7 @@ func configurePipeline(p *clui.Pipeline) {
 	))
 	p.Step("publish", publishResults,
 		clui.StepTitle("Publish"),
-		clui.StepNeedsKeys(processedDataKey, targetKey, publishApprovalKey, releaseNotesKey),
+		clui.StepNeeds(processedDataKey, targetKey, publishApprovalKey, releaseNotesKey),
 	)
 }
 
@@ -128,7 +128,6 @@ func publishResults(ctx context.Context, step *clui.StepContext) error {
 		return nil
 	}
 	notes := releaseNotesKey.MustFromStep(step)
-	fmt.Println("HIIIIIIIIIIII")
 	step.Info(fmt.Sprintf("ready to publish %s to %s", processed, target))
 	time.Sleep(250 * time.Millisecond)
 	step.Success("published successfully")
@@ -143,9 +142,12 @@ func publishResults(ctx context.Context, step *clui.StepContext) error {
 	return nil
 }
 
+// buildTargetQuestion shows the escape hatch for prompts the short aliases
+// don't cover: HuhQuestion hands you a raw huh.Form plus a snapshot of the
+// results produced so far.
 func buildTargetQuestion() clui.QuestionSpec {
 	return clui.HuhQuestion("select-target", "Select Target", []clui.TaskKey{targetKey.TaskKey()},
-		func(ctx context.Context, in clui.TaskInputs) (*huh.Form, func() (clui.TaskResult, []string, error), error) {
+		func(ctx context.Context, in clui.TaskResult) (*huh.Form, func() (clui.TaskResult, []string, error), error) {
 			var target string
 			form := huh.NewForm(
 				huh.NewGroup(
@@ -159,9 +161,7 @@ func buildTargetQuestion() clui.QuestionSpec {
 				),
 			)
 			collector := func() (clui.TaskResult, []string, error) {
-				result := clui.BuildResult(func(builder *clui.ResultBuilder) {
-					builder.With(targetKey, target)
-				})
+				result := clui.TaskResult{targetKey.TaskKey(): target}
 				lines := []string{
 					fmt.Sprintf("Answer: %s", target),
 				}

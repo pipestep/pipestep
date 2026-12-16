@@ -24,31 +24,9 @@ type PromptOption struct {
 	Value string
 }
 
-// PromptSelect is a helper that delegates to the Prompter on ctx (or default).
-func PromptSelect(ctx context.Context, prompt string, options []PromptOption) (string, error) {
-	return PrompterFromContext(ctx).Select(ctx, prompt, options)
-}
-
-var (
-	defaultPrompter = NewStdPrompter(os.Stdin, os.Stdout)
-	prompterMu      sync.RWMutex
-)
-
-// SetDefaultPrompter overrides the package level default used when no Prompter is supplied.
-// The previous prompter is returned so callers may restore it after tests.
-func SetDefaultPrompter(p Prompter) Prompter {
-	prompterMu.Lock()
-	defer prompterMu.Unlock()
-	prev := defaultPrompter
-	if p != nil {
-		defaultPrompter = p
-	}
-	return prev
-}
+var defaultPrompter = NewStdPrompter(os.Stdin, os.Stdout)
 
 func getDefaultPrompter() Prompter {
-	prompterMu.RLock()
-	defer prompterMu.RUnlock()
 	return defaultPrompter
 }
 

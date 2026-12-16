@@ -9,7 +9,7 @@ import (
 // Plan is a validated pipeline that is ready to execute. Build one with
 // [Pipeline.Plan] before calling [Pipeline.Start]; Start plans implicitly.
 type Plan struct {
-	specs []TaskSpec
+	specs []taskSpec
 }
 
 // Len reports the number of steps in the plan.
@@ -20,12 +20,12 @@ func (pl *Plan) Len() int {
 	return len(pl.specs)
 }
 
-// Specs returns a defensive copy of the validated task specs.
-func (pl *Plan) Specs() []TaskSpec {
+// specSlice returns a defensive copy of the validated task specs.
+func (pl *Plan) specSlice() []taskSpec {
 	if pl == nil {
 		return nil
 	}
-	out := make([]TaskSpec, len(pl.specs))
+	out := make([]taskSpec, len(pl.specs))
 	copy(out, pl.specs)
 	return out
 }
@@ -43,29 +43,29 @@ func (pl *Plan) Render() string {
 	}
 	var b strings.Builder
 	for i, spec := range pl.specs {
-		title := spec.Title
+		title := spec.title
 		if title == "" {
-			title = spec.ID
+			title = spec.id
 		}
 		line := fmt.Sprintf("%2d. %s", i+1, title)
-		if spec.Title != "" && spec.Title != spec.ID {
-			line += fmt.Sprintf(" (%s)", spec.ID)
+		if spec.title != "" && spec.title != spec.id {
+			line += fmt.Sprintf(" (%s)", spec.id)
 		}
 		var annotations []string
-		if len(spec.Consumes) > 0 {
-			annotations = append(annotations, "needs: "+joinTaskKeys(spec.Consumes))
+		if len(spec.consumes) > 0 {
+			annotations = append(annotations, "needs: "+joinTaskKeys(spec.consumes))
 		}
-		if len(spec.Produces) > 0 {
-			annotations = append(annotations, "provides: "+joinTaskKeys(spec.Produces))
+		if len(spec.produces) > 0 {
+			annotations = append(annotations, "provides: "+joinTaskKeys(spec.produces))
 		}
-		if spec.MaxAttempts > 1 {
-			annotations = append(annotations, fmt.Sprintf("attempts: %d", spec.MaxAttempts))
+		if spec.maxAttempts > 1 {
+			annotations = append(annotations, fmt.Sprintf("attempts: %d", spec.maxAttempts))
 		}
-		if spec.Group != "" {
-			annotations = append(annotations, "group: "+spec.Group)
+		if spec.group != "" {
+			annotations = append(annotations, "group: "+spec.group)
 		}
-		if spec.Timeout > 0 {
-			annotations = append(annotations, "timeout: "+spec.Timeout.String())
+		if spec.timeout > 0 {
+			annotations = append(annotations, "timeout: "+spec.timeout.String())
 		}
 		if spec.question != nil {
 			annotations = append(annotations, "question")
@@ -92,7 +92,7 @@ func joinTaskKeys(keys []TaskKey) string {
 // validatePlan runs every check that would otherwise surface as a hang at
 // runtime: duplicate or missing IDs, dangling dependencies, ambiguous
 // producers, self-dependencies, and cycles.
-func validatePlan(specs []TaskSpec) error {
+func validatePlan(specs []taskSpec) error {
 	if len(specs) == 0 {
 		return fmt.Errorf("clui: no steps provided")
 	}
@@ -103,8 +103,8 @@ func validatePlan(specs []TaskSpec) error {
 	// Map every produced key to the steps that declare it.
 	producers := make(map[TaskKey][]string, len(specs))
 	for _, spec := range specs {
-		for _, key := range spec.Produces {
-			producers[key] = append(producers[key], spec.ID)
+		for _, key := range spec.produces {
+			producers[key] = append(producers[key], spec.id)
 		}
 	}
 	known := make([]string, 0, len(producers))
@@ -129,12 +129,12 @@ func validatePlan(specs []TaskSpec) error {
 	// Every consumed key must be produced somewhere, and never by the
 	// consuming step itself (that would wait forever at runtime).
 	for _, spec := range specs {
-		for _, key := range spec.Consumes {
-			if producedBy[key] == spec.ID {
-				return fmt.Errorf("clui: step %q consumes key %q that it produces itself", spec.ID, key)
+		for _, key := range spec.consumes {
+			if producedBy[key] == spec.id {
+				return fmt.Errorf("clui: step %q consumes key %q that it produces itself", spec.id, key)
 			}
 			if _, ok := producers[key]; !ok {
-				msg := fmt.Sprintf("clui: step %q needs key %q, but no step produces it", spec.ID, key)
+				msg := fmt.Sprintf("clui: step %q needs key %q, but no step produces it", spec.id, key)
 				if suggestion := didYouMean(string(key), known); suggestion != "" {
 					msg += fmt.Sprintf(" (did you mean %q?)", suggestion)
 				}
@@ -146,10 +146,10 @@ func validatePlan(specs []TaskSpec) error {
 	// Dependency edges: producer step → consuming step. Detect cycles.
 	edges := make(map[string][]string, len(specs))
 	for _, spec := range specs {
-		for _, key := range spec.Consumes {
+		for _, key := range spec.consumes {
 			from := producedBy[key]
-			if from != "" && from != spec.ID {
-				edges[from] = append(edges[from], spec.ID)
+			if from != "" && from != spec.id {
+				edges[from] = append(edges[from], spec.id)
 			}
 		}
 	}
@@ -160,7 +160,7 @@ func validatePlan(specs []TaskSpec) error {
 }
 
 // findCycle returns a readable cycle path ("a → b → a") or "".
-func findCycle(specs []TaskSpec, edges map[string][]string) string {
+func findCycle(specs []taskSpec, edges map[string][]string) string {
 	const (
 		white = 0 // unvisited
 		gray  = 1 // on the current DFS path
@@ -198,8 +198,8 @@ func findCycle(specs []TaskSpec, edges map[string][]string) string {
 	}
 
 	for _, spec := range specs {
-		if color[spec.ID] == white {
-			if cycle := visit(spec.ID); cycle != nil {
+		if color[spec.id] == white {
+			if cycle := visit(spec.id); cycle != nil {
 				return strings.Join(cycle, " → ")
 			}
 		}

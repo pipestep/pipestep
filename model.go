@@ -48,7 +48,7 @@ type model struct {
 }
 
 type taskView struct {
-	spec   TaskSpec
+	spec   taskSpec
 	status taskStatus
 
 	logs []string
@@ -63,7 +63,7 @@ type taskView struct {
 	canceled bool
 }
 
-func newModel(specs []TaskSpec, opts Options, updates <-chan tea.Msg, ctrl *controller) *model {
+func newModel(specs []taskSpec, opts Options, updates <-chan tea.Msg, ctrl *controller) *model {
 	tasks := make([]*taskView, len(specs))
 	index := make(map[string]*taskView, len(specs))
 	for i, spec := range specs {
@@ -72,7 +72,7 @@ func newModel(specs []TaskSpec, opts Options, updates <-chan tea.Msg, ctrl *cont
 			status: taskPending,
 		}
 		tasks[i] = tv
-		index[spec.ID] = tv
+		index[spec.id] = tv
 	}
 	m := &model{
 		opts:       opts,
@@ -616,13 +616,13 @@ func (m *model) refreshViewport() {
 	}
 	task := m.tasks[m.selected]
 	content := m.styledLogContent(task)
-	if content == m.lastViewportContent && task.spec.ID == m.lastViewportTask {
+	if content == m.lastViewportContent && task.spec.id == m.lastViewportTask {
 		return
 	}
 	m.viewport.SetContent(content)
 	m.viewport.GotoBottom()
 	m.lastViewportContent = content
-	m.lastViewportTask = task.spec.ID
+	m.lastViewportTask = task.spec.id
 }
 
 func (m *model) styledLogContent(task *taskView) string {
@@ -669,9 +669,9 @@ func (m *model) renderProgressPane() string {
 	bar := m.progressBar.ViewAs(percent)
 
 	viewWidth := m.viewport.Width()
-	title := task.spec.Title
+	title := task.spec.title
 	if title == "" {
-		title = task.spec.ID
+		title = task.spec.id
 	}
 	label := m.opts.Theme.TaskMeta.Render(title)
 	if note := strings.TrimSpace(task.progressNote); note != "" && task.status == taskRunning {
@@ -692,7 +692,7 @@ func (m *model) renderTaskLine(task *taskView, active bool, width int) string {
 	if !ok {
 		statusStyle = lipgloss.NewStyle()
 	}
-	waitingForInput := m.question != nil && m.questionTask != "" && m.questionTask == task.spec.ID
+	waitingForInput := m.question != nil && m.questionTask != "" && m.questionTask == task.spec.id
 	icon := statusIcon(task.status)
 	if task.status == taskRunning {
 		icon = m.spinnerFrame()
@@ -722,9 +722,9 @@ func (m *model) renderTaskLine(task *taskView, active bool, width int) string {
 	}
 	marker := markerStyle.Render(icon)
 
-	title := task.spec.Title
+	title := task.spec.title
 	if title == "" {
-		title = task.spec.ID
+		title = task.spec.id
 	}
 	metaSeg := ""
 	if metaText := m.taskMetaText(task); metaText != "" {
@@ -897,7 +897,7 @@ func (m *model) defaultStatusBarContent() string {
 
 func (m *model) indexOfTask(id string) int {
 	for idx, task := range m.tasks {
-		if task.spec.ID == id {
+		if task.spec.id == id {
 			return idx
 		}
 	}
