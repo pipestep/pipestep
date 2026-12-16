@@ -183,6 +183,44 @@ func TestReportRendersFullBleed(t *testing.T) {
 	}
 }
 
+// TestReportViewportHeightFitsContent pins the height contract: the report
+// viewport is only as tall as the rendered text needs — capped at the body
+// area for long reports — never padded to the full frame.
+func TestReportViewportHeightFitsContent(t *testing.T) {
+	// Short report: the viewport is exactly as tall as the text.
+	m := newReportModel(t, func(results TaskResult) string {
+		return "line one\nline two\nline three"
+	}, 1)
+	m.Update(executorFinishedMsg{})
+	if !m.reportActive {
+		t.Fatal("expected the report to take over the frame")
+	}
+	if h := m.reportViewport.Height(); h != 3 {
+		t.Fatalf("expected a 3-line report to size the viewport to 3 rows, got %d", h)
+	}
+	if body := m.bodyHeight(); body <= 3 {
+		t.Fatalf("test sanity: body height %d should exceed the report height", body)
+	}
+
+	// Long report: capped at the body area, which is what makes it scrollable.
+	long := newReportModel(t, func(results TaskResult) string {
+		return longReport(200)
+	}, 1)
+	long.Update(executorFinishedMsg{})
+	if h := long.reportViewport.Height(); h != long.bodyHeight() {
+		t.Fatalf("expected a long report to be capped at the body height %d, got %d", long.bodyHeight(), h)
+	}
+
+	// Wrapped lines count: a line wider than the window wraps and adds rows.
+	wide := newReportModel(t, func(results TaskResult) string {
+		return strings.Repeat("x", 250) // width 100 → 3 wrapped rows
+	}, 1)
+	wide.Update(executorFinishedMsg{})
+	if h := wide.reportViewport.Height(); h != 3 {
+		t.Fatalf("expected a 250-column line to wrap to 3 rows at width 100, got %d", h)
+	}
+}
+
 // TestReportBackKeyReturnsToTaskView verifies the back key (b / h / left)
 // deactivates the report and restores the task view with the run's final
 // state, while the exit keys keep exiting.

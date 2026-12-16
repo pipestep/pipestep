@@ -681,16 +681,28 @@ func (m *model) styledReportContent(content string) string {
 	return strings.Join(styled, "\n")
 }
 
-// sizeReportViewport fits the report viewport to the current window: the
-// full frame, edge to edge — no border or padding allowance, because the
-// report renders without pane chrome.
+// sizeReportViewport fits the report viewport to the rendered text: the full
+// window width (edge to edge — the report renders without pane chrome), and
+// only as tall as the content needs. Long reports are capped at the body
+// area, which is what the scroll and page keys navigate; short reports leave
+// the rest of the frame blank instead of padding with empty lines.
 func (m *model) sizeReportViewport() {
 	width := m.width
 	if width < 1 {
 		width = 1
 	}
 	m.reportViewport.SetWidth(width)
-	m.reportViewport.SetHeight(m.bodyHeight())
+
+	// TotalLineCount accounts for soft wrap at the width just set, so the
+	// viewport never renders blank padding below the report.
+	height := m.reportViewport.TotalLineCount()
+	if body := m.bodyHeight(); height > body {
+		height = body
+	}
+	if height < 1 {
+		height = 1
+	}
+	m.reportViewport.SetHeight(height)
 }
 
 // viewReport renders the final report taking over the frame: header, the
