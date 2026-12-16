@@ -44,15 +44,12 @@ type scheduleDiagnosticsMsg struct {
 }
 
 type questionStartedMsg struct {
-	TaskID      string
-	Title       string
-	Description string
-	Session     *inlineQuestionSession
+	TaskID  string
+	Title   string
+	Session *inlineQuestionSession
 }
 
 type questionFinishedMsg struct {
-	TaskID      string
-	Title       string
-	Description string
-	Summary     []string
+	TaskID  string
+	Summary []string
 }

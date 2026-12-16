@@ -21,7 +21,6 @@ type Options struct {
 	UseTUI       bool
 	UseAltScreen bool
 	MaxHeight    int
-	Prompter     Prompter
 	Console      ConsoleWriter
 }
 
@@ -78,13 +77,6 @@ func WithMaxHeight(height int) Option {
 	}
 }
 
-// WithPrompter sets the interactive backend used by tasks.
-func WithPrompter(p Prompter) Option {
-	return func(o *Options) {
-		o.Prompter = p
-	}
-}
-
 // WithConsoleWriter sets the colorized console writer used by steps and tasks.
 func WithConsoleWriter(writer ConsoleWriter) Option {
 	return func(o *Options) {
@@ -113,7 +105,6 @@ func defaultOptions() Options {
 		UseTUI:       true,
 		UseAltScreen: false,
 		MaxHeight:    28,
-		Prompter:     getDefaultPrompter(),
 		Console:      defaultConsoleWriter(),
 	}
 }

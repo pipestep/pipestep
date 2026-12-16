@@ -11,7 +11,7 @@
 - Dependency wiring is checked before anything runs — typos, cycles, and duplicate producers produce readable errors, not hangs.
 - Results escape the run: read typed values afterwards through `Key.From(handle.Results())`.
 - Works anywhere Go runs: delightful TUI locally, minimal console output in CI or headless environments.
-- Embeds cleanly: Cobra binding, theming, custom prompters, injectable runner, no global state.
+- Embeds cleanly: Cobra binding, theming, injectable runner, no global state.
 
 Try the experience straight from the module:
 
@@ -119,7 +119,7 @@ See `go run ./examples/handle` for a complete runnable version.
 - `clui.Start(ctx, build, opts...)` / `(*clui.Pipeline).Start(ctx, opts...)` — validate the graph, then execute immediately, returning a `Handle` (wait, cancel, results, events). The recommended entry point.
 - `clui.Run(ctx, build, opts...)` — blocking sugar: `Start` + `Wait`.
 - `(*clui.Pipeline).Plan()` — validate the graph and get a `*Plan`; `plan.Render()` prints a human-readable preview (handy for `--dry-run`).
-- `clui.NewPipeline(steps...)` — assemble a pipeline ahead of time and call `Start` later.
+- `clui.NewPipeline()` — assemble a pipeline ahead of time and call `Start` later.
 - `(*clui.Pipeline).Step(id, run, opts...)` — append a step using the option helpers (`clui.StepTitle`, `clui.StepNeeds`, `clui.StepProvides`, `clui.StepTimeout`, ...).
 - `(*clui.Pipeline).Ask(spec)` — interleave an interactive prompt alongside automated work; `clui.Confirm`, `clui.Text`, and `clui.SelectQuestion` build the common ones with typed keys.
 - `clui.NewStep(id, run, opts...)` — construct reusable step definitions.
@@ -178,7 +178,6 @@ When a question completes, its summary lines are appended to the log and the pro
 - `WithTUI(on)` — disable the Bubble Tea interface (falls back to console logs).
 - `WithAltScreen(on)` — use the alternate screen buffer.
 - `WithMaxHeight(n)` — clamp the UI height (handy inside CI logs).
-- `WithPrompter(prompter)` — inject your own `Prompter` implementation (see `NewStdPrompter`).
 - `WithConsoleWriter(writer)` — control the colorized writer steps log through.
 
 ### Keyboard shortcuts (TUI)

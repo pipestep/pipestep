@@ -4,9 +4,9 @@ import (
 	"fmt"
 )
 
-// StepError identifies a single failed task and wraps the error it returned.
-// [Handle.Wait] and [Pipeline.Run] return an errors.Join containing one
-// StepError per failed step, so callers can recover the failing step:
+// StepError identifies a single failed step and wraps the error it returned.
+// [Handle.Wait] returns an errors.Join containing one StepError per failed
+// step, so callers can recover the failing step:
 //
 //	var stepErr *clui.StepError
 //	if errors.As(err, &stepErr) {

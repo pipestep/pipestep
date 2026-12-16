@@ -40,7 +40,6 @@ type model struct {
 
 	question      *inlineQuestionSession
 	questionTitle string
-	questionDesc  string
 	questionTask  string
 
 	lastViewportContent string
@@ -116,7 +115,6 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.question != nil && m.question.isFinished() {
 			m.question = nil
 			m.questionTitle = ""
-			m.questionDesc = ""
 			m.questionTask = ""
 		}
 	}
@@ -164,7 +162,6 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case questionStartedMsg:
 		m.question = msg.Session
 		m.questionTitle = msg.Title
-		m.questionDesc = msg.Description
 		m.questionTask = msg.TaskID
 		if m.question != nil {
 			if m.viewport.Width() > 0 {
@@ -179,7 +176,6 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.question = nil
 		}
 		m.questionTitle = ""
-		m.questionDesc = ""
 		m.questionTask = ""
 	}
 
@@ -468,16 +464,13 @@ func (m *model) renderActiveQuestion() string {
 	if m.question != nil {
 		view = strings.TrimRight(m.question.View(), "\n")
 	}
-	if strings.TrimSpace(view) == "" && strings.TrimSpace(m.questionTitle) == "" && strings.TrimSpace(m.questionDesc) == "" {
+	if strings.TrimSpace(view) == "" && strings.TrimSpace(m.questionTitle) == "" {
 		return ""
 	}
 
 	var segments []string
 	if title := strings.TrimSpace(m.questionTitle); title != "" {
 		segments = append(segments, m.opts.Theme.Question.Title.Render("Question: "+title))
-	}
-	if desc := strings.TrimSpace(m.questionDesc); desc != "" {
-		segments = append(segments, m.opts.Theme.Question.Description.Render(desc))
 	}
 	if strings.TrimSpace(view) != "" {
 		bodyStyle := m.opts.Theme.Question.Body

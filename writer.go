@@ -1,7 +1,6 @@
 package clui
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -175,32 +174,6 @@ func (w *styledWriter) writeIndent(builder *strings.Builder, indent int) {
 
 func defaultConsoleWriter() ConsoleWriter {
 	return newStyledWriter()
-}
-
-// DefaultConsoleWriter returns the built-in colorized writer used by CLUI.
-func DefaultConsoleWriter() ConsoleWriter {
-	return defaultConsoleWriter()
-}
-
-type writerContextKey struct{}
-
-// ContextWithWriter returns a context carrying the supplied writer.
-func ContextWithWriter(ctx context.Context, writer ConsoleWriter) context.Context {
-	if writer == nil {
-		return ctx
-	}
-	return context.WithValue(ctx, writerContextKey{}, writer)
-}
-
-// WriterFromContext extracts the writer from ctx if set.
-func WriterFromContext(ctx context.Context) ConsoleWriter {
-	if ctx == nil {
-		return nil
-	}
-	if writer, ok := ctx.Value(writerContextKey{}).(ConsoleWriter); ok {
-		return writer
-	}
-	return nil
 }
 
 func formatNumber(value float64) string {

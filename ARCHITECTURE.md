@@ -7,7 +7,7 @@ This document describes the structure, data flow, and integration points for the
 - Go library for orchestrating step pipelines inside a Bubble Tea TUI or plain console, with progress, logging, and interactive prompts.
 - Work units are `Step` values that share data through typed keys (`Key[T]`) and a central result store.
 - A controller schedules steps (sequentially or in parallel), captures stdout/stderr output, and publishes lifecycle events to views for rendering.
-- Options, theming, console writers, and prompters are pluggable so the host application can tune look, feel, and interaction patterns.
+- Options, theming, and console writers are pluggable so the host application can tune look and feel.
 - Cobra binding and examples (`examples/...`) show how to embed the runner inside real CLI commands.
 
 ## Runtime Entrypoints
@@ -38,10 +38,9 @@ This document describes the structure, data flow, and integration points for the
 
 ## Configuration, Theming, and Writers
 
-- `Options` control execution mode, log retention, theme, status bar, title, auto-exit, TUI toggle, alt screen, height, prompter, and console writer (`options.go`).
+- `Options` control execution mode, log retention, theme, status bar, title, auto-exit, TUI toggle, alt screen, height, and console writer (`options.go`).
 - `DefaultTheme` (`theme.go`) defines lipgloss styles for list panes, viewport, divider, status bar, and per-status colors.
-- `ConsoleWriter` abstraction (`writer.go`) prints colorized messages, renders JSON with syntax highlighting, and supports error/warning helpers.
-- `ContextWithWriter` allows callers to inject custom writers for tests or customization.
+- `ConsoleWriter` abstraction (`writer.go`) prints colorized messages, renders JSON with syntax highlighting, and supports error/warning helpers. Inject a custom implementation with `WithConsoleWriter`.
 
 ## Controller Orchestration & Scheduling
 
@@ -75,12 +74,6 @@ This document describes the structure, data flow, and integration points for the
 
 - Even without TUI, the same controller and event bus drive execution. `startConsoleRuntime` subscribes a console loop to the bus and prints concise markers for task lifecycle events, including progress percentages and failure reasons.
 - It guarantees the controller shuts down cleanly and propagates aggregated errors (`*StepError` joined).
-
-## Prompter Infrastructure
-
-- A pluggable `Prompter` interface (`prompter.go`) is available to steps and integrations via the context.
-- The default implementation (`NewStdPrompter`) presents numbered menus on stdin/stdout and supports both numeric and textual selection.
-- Attach a prompter to a context with `ContextWithPrompter`, retrieve it with `PrompterFromContext`, or override it per run with `WithPrompter`.
 
 ## Auxiliary Infrastructure
 

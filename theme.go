@@ -24,10 +24,8 @@ type Theme struct {
 	Log        lipgloss.Style
 
 	Question struct {
-		Title       lipgloss.Style
-		Description lipgloss.Style
-		Body        lipgloss.Style
-		Answer      lipgloss.Style
+		Title lipgloss.Style
+		Body  lipgloss.Style
 	}
 }
 
@@ -61,9 +59,8 @@ func DefaultTheme() Theme {
 	base.Panes.Divider = lipgloss.NewStyle().Foreground(lipgloss.Color("#475569"))
 
 	base.Question.Title = lipgloss.NewStyle().Foreground(lipgloss.Color("#38bdf8")).Bold(true)
-	base.Question.Description = lipgloss.NewStyle().Foreground(lipgloss.Color("#94a3b8")).MarginLeft(2)
+
 	base.Question.Body = lipgloss.NewStyle().MarginLeft(2)
-	base.Question.Answer = lipgloss.NewStyle().Foreground(lipgloss.Color("#34d399")).Bold(true).MarginLeft(2)
 
 	return base
 }

@@ -42,11 +42,6 @@ func NewKey[T any](name string) Key[T] {
 	return Key[T]{name: TaskKey(trimmed)}
 }
 
-// String returns the key name.
-func (k Key[T]) String() string {
-	return string(k.name)
-}
-
 // TaskKey exposes the underlying TaskKey name.
 func (k Key[T]) TaskKey() TaskKey {
 	return k.name
@@ -118,7 +113,6 @@ func (k TaskKey) TaskKey() TaskKey {
 type taskSpec struct {
 	id              string
 	title           string
-	description     string
 	consumes        []TaskKey
 	produces        []TaskKey
 	group           string

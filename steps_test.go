@@ -18,7 +18,7 @@ func runSpec(t *testing.T, spec taskSpec, seed TaskResult) TaskResult {
 	if len(seed) > 0 {
 		store.Set(seed)
 	}
-	sc := newStepContext(context.Background(), store, noopReporter{})
+	sc := newStepContext(nil, store, noopReporter{})
 	if err := spec.run(context.Background(), sc); err != nil {
 		t.Fatalf("step %q run error: %v", spec.id, err)
 	}

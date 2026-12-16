@@ -14,18 +14,14 @@ type Event interface {
 }
 
 // RunStarted is published once when execution begins.
-type RunStarted struct {
-	At time.Time
-}
+type RunStarted struct{}
 
-// TaskStarted is published when a task begins an attempt. Attempt is 1-based;
-// Reason is non-empty on retries (for example "retry 2/3").
+// TaskStarted is published when a task begins an attempt. Attempt is 1-based.
 type TaskStarted struct {
 	ID      string
 	Title   string
 	Attempt int
 	At      time.Time
-	Reason  string
 }
 
 // TaskProgress streams structured progress updates for a running task.
@@ -56,7 +52,6 @@ type TaskFinished struct {
 	Err      error
 	Canceled bool
 	At       time.Time
-	Duration time.Duration
 }
 
 // RunFinished is published exactly once when the run ends. Err is the

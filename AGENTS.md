@@ -13,7 +13,7 @@ Go library (`github.com/clui/clui`) that wraps step pipelines in a Bubble Tea TU
 
 - Charm deps live on the `charm.land/*` domain with major-version paths (e.g. `charm.land/bubbletea/v2`). The `github.com/charmbracelet/*` equivalents fail to resolve for v2 releases — `go get charm.land/...` instead.
 - `capture.go` redirects `os.Stdout`/`os.Stderr` process-wide under a global mutex for the duration of each task run. This serializes output capture and can fight Bubble Tea rendering — do not add alternative stdout/stderr redirection or concurrent capture without coordinating with the TUI.
-- No global mutable state remains: the legacy `SetRunner`/`SetDefaultPrompter` globals are gone. `NewRunner(defaults...)` returns an injectable `Runner` value; prompters go through `WithPrompter`/`ContextWithPrompter`. Do not add package-level mutable state.
+- No global mutable state remains: the legacy `SetRunner`/`SetDefaultPrompter` globals are gone. `NewRunner(defaults...)` returns an injectable `Runner` value. Do not add package-level mutable state.
 - `StepRetries(n)` means **n total attempts** (min 1), not n extra retries; attempts are normalized to ≥1 in `NewStep`/`toTaskSpec`.
 - Steps share data through a result store keyed by `TaskKey`; a downstream step only starts once every key in its needs list is present. Prefer typed keys (`NewKey[T]`, `key.Set`, `key.MustFromStep`) over raw string keys.
 - Tests only exercise console mode (`WithTUI(false)`); TUI behavior is not covered by tests — verify manually with the examples. `go test -race` needs a C compiler (gcc), which is not installed in this environment.

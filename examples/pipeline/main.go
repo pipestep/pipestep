@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
-	"os"
 	"strings"
 	"time"
 
@@ -24,9 +23,6 @@ var (
 
 func main() {
 	ctx := context.Background()
-
-	// Supply a custom prompter; real applications might wrap their own prompt lib here.
-	customPrompter := clui.NewStdPrompter(os.Stdin, os.Stdout)
 
 	// Customize the look-and-feel.
 	theme := clui.DefaultTheme()
@@ -54,8 +50,6 @@ func main() {
 		clui.WithTitle("Demo Pipeline"),
 		clui.WithTUI(true),
 		clui.WithMaxHeight(24),
-		clui.WithPrompter(customPrompter),
-		clui.WithConsoleWriter(clui.DefaultConsoleWriter()),
 	)
 	if err != nil {
 		fmt.Println("error:", err)

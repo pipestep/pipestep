@@ -37,9 +37,6 @@ func applyOptions(opts []Option) Options {
 	for _, opt := range opts {
 		opt(&config)
 	}
-	if config.Prompter == nil {
-		config.Prompter = getDefaultPrompter()
-	}
 	return config
 }
 

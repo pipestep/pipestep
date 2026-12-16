@@ -12,21 +12,10 @@ type Pipeline struct {
 	steps []Step
 }
 
-// NewPipeline constructs a Pipeline seeded with optional initial steps.
-func NewPipeline(steps ...Step) *Pipeline {
-	p := &Pipeline{}
-	if len(steps) > 0 {
-		p.steps = append(p.steps, steps...)
-	}
-	return p
-}
-
-// Len reports the number of steps in the pipeline.
-func (p *Pipeline) Len() int {
-	if p == nil {
-		return 0
-	}
-	return len(p.steps)
+// NewPipeline constructs an empty Pipeline. Declare work with Step, Ask,
+// or Add.
+func NewPipeline() *Pipeline {
+	return &Pipeline{}
 }
 
 // Add appends a preconstructed Step to the pipeline.

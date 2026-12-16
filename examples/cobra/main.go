@@ -45,7 +45,6 @@ func main() {
 		pipeline := clui.NewPipeline()
 		pipeline.Step("config", configureFromFlags(target, dryRun),
 			clui.StepTitle("Prepare"),
-			clui.StepDescription("Resolve flags and defaults before starting."),
 			clui.StepProvides(cobraTargetKey, cobraSummaryKey),
 		)
 		pipeline.Step("build", buildRelease,

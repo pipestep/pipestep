@@ -8,8 +8,6 @@ import (
 // to inject into dependency containers (samber/do, wire, ...) and to share
 // across concurrent tests. There is no global runner.
 type Runner interface {
-	// Start validates and begins a run, returning immediately.
-	Start(ctx context.Context, p *Pipeline, opts ...Option) (Handle, error)
 	// Run validates, begins, and blocks until a run finishes.
 	Run(ctx context.Context, p *Pipeline, opts ...Option) error
 }
@@ -27,12 +25,8 @@ func NewRunner(defaults ...Option) Runner {
 	return defaultRunner{defaults: append([]Option(nil), defaults...)}
 }
 
-func (r defaultRunner) Start(ctx context.Context, p *Pipeline, opts ...Option) (Handle, error) {
-	return p.Start(ctx, mergeOptions(r.defaults, opts)...)
-}
-
 func (r defaultRunner) Run(ctx context.Context, p *Pipeline, opts ...Option) error {
-	h, err := r.Start(ctx, p, opts...)
+	h, err := p.Start(ctx, mergeOptions(r.defaults, opts)...)
 	if err != nil {
 		return err
 	}

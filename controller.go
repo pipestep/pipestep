@@ -48,8 +48,6 @@ type taskWrapper struct {
 	startedAt  time.Time
 	finishedAt time.Time
 	cancel     context.CancelFunc
-	result     TaskResult
-	err        error
 	attempts   int
 }
 
@@ -164,7 +162,7 @@ func (c *controller) Run() {
 	defer c.finish()
 	defer close(c.stopped)
 
-	c.bus.publish(RunStarted{At: c.startedAt})
+	c.bus.publish(RunStarted{})
 	c.maybeStartTasks()
 
 	for {
@@ -208,9 +206,6 @@ func (c *controller) onTaskFinished(event *taskFinishedEvent) {
 
 	task.finishedAt = time.Now()
 	task.cancel = nil
-	task.result = event.result
-	task.err = event.err
-
 	if event.canceled {
 		c.setTaskStatus(task, taskCanceled)
 		c.bus.publish(TaskFinished{
@@ -219,7 +214,6 @@ func (c *controller) onTaskFinished(event *taskFinishedEvent) {
 			Result:   event.result,
 			Err:      event.err,
 			Canceled: true,
-			Duration: task.finishedAt.Sub(task.startedAt),
 		})
 		return
 	}
@@ -232,8 +226,6 @@ func (c *controller) onTaskFinished(event *taskFinishedEvent) {
 	if event.err != nil {
 		if task.attempts < maxAttempts {
 			c.setTaskStatus(task, taskPending)
-			task.result = nil
-			task.err = nil
 			task.startedAt = time.Time{}
 			task.finishedAt = time.Time{}
 			c.bus.publish(TaskLog{
@@ -262,7 +254,6 @@ func (c *controller) onTaskFinished(event *taskFinishedEvent) {
 		Result:   event.result,
 		Err:      event.err,
 		Canceled: event.canceled,
-		Duration: task.finishedAt.Sub(task.startedAt),
 	})
 }
 
@@ -373,29 +364,21 @@ func (c *controller) startTask(task *taskWrapper) {
 		maxAttempts = 1
 	}
 
-	reason := ""
-	if task.attempts > 1 && maxAttempts > 1 {
-		reason = fmt.Sprintf("retry %d/%d", task.attempts, maxAttempts)
-	}
-
 	c.bus.publish(TaskStarted{
 		ID:      task.spec.id,
 		Title:   task.spec.title,
 		Attempt: task.attempts,
 		At:      task.startedAt,
-		Reason:  reason,
 	})
 
 	go c.launchTask(taskCtx, task)
 }
 
 func (c *controller) launchTask(ctx context.Context, task *taskWrapper) {
-	ctx = ContextWithPrompter(ctx, c.opts.Prompter)
 	writer := c.opts.Console
 	if writer == nil {
 		writer = defaultConsoleWriter()
 	}
-	ctx = ContextWithWriter(ctx, writer)
 	reporter := &controllerReporter{
 		taskID: task.spec.id,
 		ctrl:   c,
@@ -418,7 +401,7 @@ func (c *controller) launchTask(ctx context.Context, task *taskWrapper) {
 	if task.spec.question != nil {
 		result, err = c.runQuestion(ctx, task)
 	} else {
-		sc := newStepContext(ctx, c.resultStore, reporter)
+		sc := newStepContext(writer, c.resultStore, reporter)
 		runFn := func() (TaskResult, error) {
 			if err := task.spec.run(ctx, sc); err != nil {
 				return nil, err
@@ -483,10 +466,8 @@ func (c *controller) runQuestion(ctx context.Context, task *taskWrapper) (TaskRe
 	}
 	if inline && c.teaUpdates != nil {
 		c.teaUpdates <- questionFinishedMsg{
-			TaskID:      task.spec.id,
-			Title:       question.title,
-			Description: question.description,
-			Summary:     append([]string(nil), summary...),
+			TaskID:  task.spec.id,
+			Summary: append([]string(nil), summary...),
 		}
 	}
 	progressNote := ""
@@ -554,10 +535,9 @@ func (c *controller) runInlineQuestion(ctx context.Context, task *taskWrapper, q
 	session := newInlineQuestionSession(task.spec.id, form, gather)
 	if c.teaUpdates != nil {
 		c.teaUpdates <- questionStartedMsg{
-			TaskID:      task.spec.id,
-			Title:       question.title,
-			Description: question.description,
-			Session:     session,
+			TaskID:  task.spec.id,
+			Title:   question.title,
+			Session: session,
 		}
 	}
 

@@ -18,7 +18,6 @@ type StepFunc func(ctx context.Context, step *StepContext) error
 type Step struct {
 	id              string
 	title           string
-	description     string
 	needs           []TaskKey
 	provides        []TaskKey
 	run             StepFunc
@@ -53,13 +52,6 @@ func NewStep(id string, run StepFunc, opts ...StepOption) Step {
 func StepTitle(title string) StepOption {
 	return func(step *Step) {
 		step.title = title
-	}
-}
-
-// StepDescription sets the longer description shown beneath the title.
-func StepDescription(description string) StepOption {
-	return func(step *Step) {
-		step.description = description
 	}
 }
 
@@ -150,11 +142,7 @@ type StepContext struct {
 	outputs  map[TaskKey]any
 }
 
-func newStepContext(ctx context.Context, store *resultStore, reporter taskReporter) *StepContext {
-	writer := WriterFromContext(ctx)
-	if writer == nil {
-		writer = defaultConsoleWriter()
-	}
+func newStepContext(writer ConsoleWriter, store *resultStore, reporter taskReporter) *StepContext {
 	return &StepContext{
 		store:    store,
 		reporter: reporter,
@@ -277,7 +265,6 @@ func stepsToSpecs(steps []Step) ([]taskSpec, error) {
 			specs = append(specs, taskSpec{
 				id:          question.id,
 				title:       question.title,
-				description: question.description,
 				consumes:    question.consumes,
 				produces:    question.produces,
 				maxAttempts: 1,
@@ -310,7 +297,6 @@ func (s Step) toTaskSpec() (taskSpec, error) {
 	return taskSpec{
 		id:              s.id,
 		title:           title,
-		description:     s.description,
 		consumes:        s.needs,
 		produces:        s.provides,
 		group:           s.group,

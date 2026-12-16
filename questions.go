@@ -15,7 +15,6 @@ import (
 type QuestionSpec struct {
 	id            string
 	title         string
-	description   string
 	consumes      []TaskKey
 	produces      []TaskKey
 	run           questionRunner
