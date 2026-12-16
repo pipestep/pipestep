@@ -10,10 +10,23 @@ const (
 	Parallel
 )
 
+// LogView selects which logs the TUI's right pane shows. Toggle at runtime
+// with the l key.
+type LogView int
+
+const (
+	// PerStepLogs shows only the selected step's logs (default).
+	PerStepLogs LogView = iota
+	// MergedLogs shows every step's logs in arrival order, each line
+	// prefixed with its step id (matching the console runner's format).
+	MergedLogs
+)
+
 // Options configures a pipeline run (see the With* helpers).
 type Options struct {
 	Mode         ExecutionMode
 	LogCapacity  int
+	LogView      LogView
 	Theme        Theme
 	StatusBar    StatusBarRenderer
 	Title        string
@@ -36,6 +49,14 @@ func WithExecutionMode(mode ExecutionMode) Option {
 // WithLogCapacity limits the number of log lines retained per task. Zero means unlimited.
 func WithLogCapacity(lines int) Option {
 	return func(o *Options) { o.LogCapacity = lines }
+}
+
+// WithLogView sets the default log display mode for the TUI's right pane:
+// PerStepLogs (default) shows only the selected step's logs, MergedLogs shows
+// the whole run's output interleaved in arrival order with each line prefixed
+// by its step id. The l key toggles the mode at runtime.
+func WithLogView(view LogView) Option {
+	return func(o *Options) { o.LogView = view }
 }
 
 // WithTheme overrides visual defaults.
@@ -118,6 +139,7 @@ type RunSummary struct {
 func defaultOptions() Options {
 	return Options{
 		Mode:         Sequential,
+		LogView:      PerStepLogs,
 		Theme:        DefaultTheme(),
 		Title:        "Task Runner",
 		AutoExit:     true,

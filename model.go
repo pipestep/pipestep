@@ -34,6 +34,12 @@ type model struct {
 	pinned     bool
 	lastActive string
 
+	// logView is the current log display mode (toggled with l); mergedLogs
+	// accumulates every task's output lines in arrival order so merged mode
+	// can show the whole run's output in one place.
+	logView    LogView
+	mergedLogs []mergedLogLine
+
 	viewport       viewport.Model
 	summary        RunSummary
 	started        time.Time
@@ -73,6 +79,13 @@ type taskView struct {
 	canceled bool
 }
 
+// mergedLogLine is one output line in the merged log buffer, tagged with the
+// task that produced it so provenance survives interleaving.
+type mergedLogLine struct {
+	taskID string
+	line   string
+}
+
 func newModel(specs []taskSpec, opts Options, updates <-chan tea.Msg, ctrl *controller) *model {
 	tasks := make([]*taskView, len(specs))
 	index := make(map[string]*taskView, len(specs))
@@ -91,6 +104,7 @@ func newModel(specs []taskSpec, opts Options, updates <-chan tea.Msg, ctrl *cont
 		controller: ctrl,
 		updates:    updates,
 		selected:   0,
+		logView:    opts.LogView,
 		started:    time.Now(),
 	}
 	m.viewport = viewport.New()
@@ -164,7 +178,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.onTaskFinished(msg)
 	case scheduleDiagnosticsMsg:
 		if task := m.taskLookup[msg.TaskID]; task != nil {
-			task.appendLog("[scheduler] "+msg.Message, m.opts.LogCapacity)
+			line := "[scheduler] " + msg.Message
+			task.appendLog(line, m.opts.LogCapacity)
+			m.appendMergedLog(msg.TaskID, line)
 		}
 	case executorFinishedMsg:
 		m.updatesClosed = true
@@ -275,6 +291,32 @@ func (m *model) handleKey(msg tea.KeyMsg) tea.Cmd {
 			break
 		}
 		m.viewport.GotoBottom()
+	case " ", "space", "pgdown":
+		if m.reportActive {
+			m.reportViewport.PageDown()
+		}
+	case "pgup":
+		if m.reportActive {
+			m.reportViewport.PageUp()
+		}
+	case "b", "h", "left":
+		// Deactivate the report and return to the task view, keeping the
+		// run's final state (task list, per-step logs, statuses).
+		if m.reportActive {
+			m.reportActive = false
+		}
+	case "l":
+		if m.reportActive {
+			break
+		}
+		if m.logView == MergedLogs {
+			m.logView = PerStepLogs
+		} else {
+			m.logView = MergedLogs
+		}
+		// Force the log pane to re-render in the new mode.
+		m.lastViewportContent = ""
+		m.lastViewportTask = ""
 	case "enter", "ctrl+j":
 		if m.waitingForExit {
 			if m.controller != nil {
@@ -305,6 +347,7 @@ func (m *model) onTaskOutput(msg taskOutputMsg) {
 		return
 	}
 	task.appendLog(msg.Line, m.opts.LogCapacity)
+	m.appendMergedLog(msg.ID, msg.Line)
 	m.followTask(msg.ID)
 }
 
@@ -630,7 +673,7 @@ func (m *model) sizeReportViewport() {
 }
 
 // viewReport renders the final report taking over the frame: header, the
-// report pane, status bar, and the exit prompt.
+// report pane, the slim report footer (no progress bar), and the exit prompt.
 func (m *model) viewReport() tea.View {
 	m.adjustLayout()
 
@@ -750,15 +793,53 @@ func (m *model) refreshViewport() {
 	if m.selected < 0 || m.selected >= len(m.tasks) {
 		m.selected = 0
 	}
-	task := m.tasks[m.selected]
-	content := m.styledLogContent(task)
-	if content == m.lastViewportContent && task.spec.id == m.lastViewportTask {
+	var content string
+	if m.logView == MergedLogs {
+		content = m.styledMergedLogContent()
+	} else {
+		content = m.styledLogContent(m.tasks[m.selected])
+	}
+	if content == m.lastViewportContent && m.lastViewportTask == m.viewportOwnerID() {
 		return
 	}
 	m.viewport.SetContent(content)
 	m.viewport.GotoBottom()
 	m.lastViewportContent = content
-	m.lastViewportTask = task.spec.id
+	m.lastViewportTask = m.viewportOwnerID()
+}
+
+// viewportOwnerID identifies the content source of the log pane so refresh
+// can skip re-rendering unchanged content: the selected task in per-step
+// mode, or a fixed marker in merged mode.
+func (m *model) viewportOwnerID() string {
+	if m.logView == MergedLogs {
+		return "\x00merged"
+	}
+	if m.selected < 0 || m.selected >= len(m.tasks) {
+		return ""
+	}
+	return m.tasks[m.selected].spec.id
+}
+
+// styledMergedLogContent renders the whole run's output in arrival order,
+// each line prefixed with its step id (matching the console runner's
+// "[stepid] line" format) so provenance stays clear when lines interleave.
+func (m *model) styledMergedLogContent() string {
+	if len(m.mergedLogs) == 0 {
+		return ""
+	}
+	lines := make([]string, len(m.mergedLogs))
+	for i, entry := range m.mergedLogs {
+		prefixed := fmt.Sprintf("[%s] %s", entry.taskID, entry.line)
+		if strings.ContainsRune(entry.line, '\x1b') {
+			// Already carries the writer's ANSI styling: pass through
+			// untouched, like the per-step pane does.
+			lines[i] = prefixed
+		} else {
+			lines[i] = m.opts.Theme.Log.Render(prefixed)
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (m *model) styledLogContent(task *taskView) string {
@@ -1032,10 +1113,11 @@ func (m *model) defaultStatusBarContent() string {
 		lipgloss.NewStyle().Foreground(lipgloss.Color("#334155")).Render(strings.Repeat("▱", barWidth-filled))
 	label := m.opts.Theme.HeaderHint.Render(fmt.Sprintf("%d/%d", done, total))
 	left := bar + " " + label
-	hintText := "↑/↓ select · g/G scroll · f follow · q quit"
-	if m.reportActive {
-		hintText = "↑/↓ scroll · g/G top/bottom · q quit"
+	logMode := "merged"
+	if m.logView == PerStepLogs {
+		logMode = "per-step"
 	}
+	hintText := fmt.Sprintf("↑/↓ select · g/G scroll · f follow · l logs: %s · q quit", logMode)
 	hint := m.opts.Theme.HeaderHint.Render(hintText)
 	if m.width > 0 {
 		if gap := avail - lipgloss.Width(left) - lipgloss.Width(hint) - 1; gap >= 1 {
@@ -1043,6 +1125,12 @@ func (m *model) defaultStatusBarContent() string {
 		}
 	}
 	return left
+}
+
+// reportFooterContent is the task-view-free footer shown while the final
+// report is on screen: navigation hints only, no progress bar or run counts.
+func (m *model) reportFooterContent() string {
+	return m.opts.Theme.HeaderHint.Render("↑/↓ scroll · space/PgDn/PgUp page · g/G top/bottom · b back · q quit")
 }
 
 func (m *model) indexOfTask(id string) int {
@@ -1095,9 +1183,15 @@ func (m *model) updateSummary() {
 		Elapsed:   time.Since(m.started),
 	}
 
-	if m.opts.StatusBar != nil {
+	// The finished report gets a slim footer: the progress bar and run counts
+	// belong to the task view; the header meta carries them here. A custom
+	// status bar yields to the report footer for the same reason.
+	switch {
+	case m.reportActive:
+		m.footerView = m.opts.Theme.StatusBar.Render(m.reportFooterContent())
+	case m.opts.StatusBar != nil:
 		m.footerView = m.opts.Theme.StatusBar.Render(m.opts.StatusBar(m.summary))
-	} else {
+	default:
 		m.footerView = m.opts.Theme.StatusBar.Render(m.defaultStatusBarContent())
 	}
 	m.footerHeight = lipgloss.Height(m.footerView)
@@ -1111,6 +1205,15 @@ func (task *taskView) appendLog(line string, limit int) {
 	task.logs = append(task.logs, line)
 	if limit > 0 && len(task.logs) > limit {
 		task.logs = task.logs[len(task.logs)-limit:]
+	}
+}
+
+// appendMergedLog records one line in the merged log buffer, applying the
+// same retention limit as the per-task buffers.
+func (m *model) appendMergedLog(taskID, line string) {
+	m.mergedLogs = append(m.mergedLogs, mergedLogLine{taskID: taskID, line: line})
+	if limit := m.opts.LogCapacity; limit > 0 && len(m.mergedLogs) > limit {
+		m.mergedLogs = m.mergedLogs[len(m.mergedLogs)-limit:]
 	}
 }
 
