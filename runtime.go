@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -90,6 +91,15 @@ func startTUIRuntimeWithProgram(ctx context.Context, specs []taskSpec, config Op
 		err := programErr
 		if err == nil {
 			err = ctrl.Result()
+		}
+		// The final report prints to the terminal once the UI is gone:
+		// plain output that the terminal scrolls natively. ctrl.Result()
+		// above guarantees the run loop has exited, so the results
+		// snapshot and the clean-finish flag are final. Printing before
+		// h.finished means a returned Wait implies the report is on
+		// screen (or in the scrollback).
+		if programErr == nil && ctrl.runFinishedCleanly() {
+			printFinalReport(os.Stdout, config, ctrl)
 		}
 		h.finished <- err
 		close(h.done)

@@ -93,8 +93,9 @@ func configurePipeline(p *pipestep.Pipeline) {
 
 // buildReport renders the final report shown when the pipeline finishes —
 // the "pipeline gathers data, the report is the product" shape. It receives a
-// snapshot of everything the steps produced and returns the block the TUI
-// displays full-width.
+// snapshot of everything the steps produced; the returned block prints to the
+// terminal as-is after the run, so shape its layout (sections, separators,
+// colors) here.
 func buildReport(results pipestep.TaskResult) string {
 	processed, _ := processedDataKey.From(results)
 	target, _ := targetKey.From(results)

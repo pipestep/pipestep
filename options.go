@@ -109,15 +109,15 @@ func WithConsoleWriter(writer ConsoleWriter) Option {
 	}
 }
 
-// WithReport registers a final report renderer for TUI mode. When the run
-// finishes normally, the renderer is called with a snapshot of the produced
-// results and its output takes over the TUI frame as a full-width, scrollable
-// panel — the UI then waits for the usual exit key, overriding auto-exit so
-// the report can be read. Navigation keys scroll and page through it; b (or
-// h / left arrow) goes back to the task view with the run's final state, and
-// r brings the report back. Return an empty (or whitespace-only) string to
-// keep the normal completion flow instead. The report is ignored in console
-// mode (WithTUI(false)).
+// WithReport registers a final report renderer. When the run finishes
+// without cancellation, the renderer is called with a snapshot of the
+// produced results and its output prints to the terminal as plain text —
+// after the TUI exits, or after the console stream in console mode —
+// scrolling with the terminal's native scrollback instead of taking over
+// the UI. The renderer shapes its own layout (sections, separators, colors);
+// pipestep prints it as returned and adds no chrome. Return an empty (or
+// whitespace-only) string to print nothing. A canceled run never renders the
+// report, and a panicking renderer degrades to "no report".
 func WithReport(render ReportRenderer) Option {
 	return func(o *Options) {
 		o.Report = render
@@ -125,8 +125,8 @@ func WithReport(render ReportRenderer) Option {
 }
 
 // ReportRenderer renders the final report from the results produced by the
-// run. Return any string block — plain text or lipgloss-styled — that the TUI
-// displays in a full-width panel when the run finishes.
+// run. Return any string block — plain text or lipgloss-styled — that is
+// printed to the terminal as-is when the run finishes.
 type ReportRenderer func(results TaskResult) string
 
 // StatusBarRenderer renders a summary string about the current run.

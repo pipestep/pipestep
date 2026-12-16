@@ -190,7 +190,7 @@ When a question completes, its summary lines are appended to the log and the pro
 - `WithAltScreen(on)` — use the alternate screen buffer.
 - `WithMaxHeight(n)` — clamp the UI height (handy inside CI logs).
 - `WithConsoleWriter(writer)` — control the colorized writer steps log through.
-- `WithReport(render)` — show a final report panel when the run finishes (TUI only; see below).
+- `WithReport(render)` — print a final report to the terminal when the run finishes (see below).
 
 ### Keyboard shortcuts (TUI)
 
@@ -201,15 +201,9 @@ When a question completes, its summary lines are appended to the log and the pro
 - `Enter`: accept the prompt to exit when auto-exit is disabled.
 - `q`, `Esc`, `Ctrl+C`: cancel the run.
 
-When the final report is on screen (see below):
-
-- `↑/k` and `↓/j` scroll the report line by line; `space`, `PgDn`, `PgUp` page through it.
-- `g` / `G` jump to its top/bottom.
-- `b` (or `h` / `←`): go back to the task view, keeping the run's final state. `r` brings the report back — the scroll position is preserved.
-
 ### Final report
 
-For "pipeline as data gathering, report as the product" workflows, register a renderer with `WithReport`. When the run finishes normally, it is called with a snapshot of the produced results, and its output takes over the TUI frame as a full-width, scrollable panel. Auto-exit is overridden while a report is shown, so the UI waits for `Enter` (or `Ctrl+C`) before the program exits and `Wait` returns:
+For "pipeline as data gathering, report as the product" workflows, register a renderer with `WithReport`. When the run finishes without cancellation, it is called with a snapshot of the produced results, and its output prints to the terminal as plain text — after the TUI exits, or after the console stream in console mode — scrolling with the terminal's native scrollback instead of taking over the UI. Style the report yourself (sections, separators, colors); pipestep prints it as returned and adds no chrome:
 
 ```go
 err := pipestep.Run(ctx, configurePipeline,
@@ -224,9 +218,7 @@ err := pipestep.Run(ctx, configurePipeline,
 )
 ```
 
-The renderer returns any string block — plain text or lipgloss-styled (plain lines pick up the theme's log color; lines that already carry ANSI styling pass through untouched). Return an empty string to keep the normal completion flow, e.g. when a condition makes the report irrelevant. The report is ignored in console mode (`WithTUI(false)`).
-
-While the report is on screen the footer drops the task view's progress bar in favor of navigation hints. Page through long reports with `space` / `PgDn` / `PgUp`, and press `b` to go back to the task view — the run's final state (task list, per-step or merged logs) is preserved. `r` brings the report back at the same scroll position, and the exit keys still exit.
+The report prints before `Wait` returns, so scripts and CI capture it like any other output. A run whose steps failed but was not canceled still renders the report (the results carry the failure context); a canceled run never does. Return an empty string to print nothing, e.g. when a condition makes the report irrelevant.
 
 ---
 

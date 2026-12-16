@@ -11,6 +11,12 @@ import (
 // It is the runtime behind WithTUI(false): lifecycle events stream to
 // stdout/stderr in a compact, human-friendly format.
 func startConsoleRuntime(ctx context.Context, specs []taskSpec, config Options) (*runHandle, error) {
+	// Grab the writers before any task goroutine starts: capture.go swaps
+	// os.Stdout process-wide during each task, and the console loop must
+	// not pick up a capture pipe as its output (which would feed captured
+	// lines back into the loop).
+	stdout, stderr := os.Stdout, os.Stderr
+
 	bus := newEventBus()
 	consoleCh := bus.subscribe(256)
 
@@ -25,7 +31,14 @@ func startConsoleRuntime(ctx context.Context, specs []taskSpec, config Options) 
 	}
 
 	go func() {
-		err := consoleEventLoop(consoleCh, ctrl, os.Stdout, os.Stderr)
+		err := consoleEventLoop(consoleCh, ctrl, stdout, stderr)
+		// The final report prints after the event stream ends: plain
+		// terminal output, same as in TUI mode. The event channel closes
+		// only after the run loop has exited, so the results snapshot and
+		// the clean-finish flag are final here.
+		if ctrl.runFinishedCleanly() {
+			printFinalReport(stdout, config, ctrl)
+		}
 		h.finished <- err
 		close(h.done)
 	}()

@@ -1,391 +1,228 @@
 package pipestep
 
 import (
+	"bytes"
 	"context"
-	"fmt"
+	"errors"
 	"io"
+	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 )
 
-// The tests in this file cover the final report feature (WithReport, issue
-// #4): when the run finishes normally, the renderer's output takes over the
-// TUI frame, auto-exit is overridden so the report can be read, and the
-// existing scroll/exit keys keep working.
+// The tests in this file cover the final report feature (WithReport): the
+// renderer runs once after a clean (non-canceled) finish, its output prints
+// to the terminal as plain text in both TUI and console modes — after the UI
+// is gone, scrolling with the terminal's native scrollback — an empty result
+// prints nothing, and a panicking renderer is contained.
 
-func newReportModel(t *testing.T, render ReportRenderer, taskCount int) *model {
+// captureStdout redirects os.Stdout to a temp file for the duration of the
+// test. The runtime's report print happens after all task-output captures
+// have been restored, so the report deterministically lands in this file.
+func captureStdout(t *testing.T) *os.File {
 	t.Helper()
-	opts := defaultOptions()
-	opts.Report = render
-	specs := make([]taskSpec, taskCount)
-	for i := range specs {
-		specs[i] = taskSpec{id: fmt.Sprintf("task-%d", i), title: fmt.Sprintf("Task %d", i)}
+	f, err := os.CreateTemp(t.TempDir(), "pipestep-report-*")
+	if err != nil {
+		t.Fatalf("create temp stdout: %v", err)
 	}
-	m := newModel(specs, opts, make(chan tea.Msg, 16), nil)
-	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
-	return m
+	old := os.Stdout
+	os.Stdout = f
+	t.Cleanup(func() {
+		os.Stdout = old
+		_ = f.Close()
+	})
+	return f
 }
 
-func longReport(lineCount int) string {
-	lines := make([]string, lineCount)
-	for i := range lines {
-		lines[i] = fmt.Sprintf("report line %03d", i)
+func readStdoutFile(t *testing.T, f *os.File) string {
+	t.Helper()
+	data, err := os.ReadFile(f.Name())
+	if err != nil {
+		t.Fatalf("read captured stdout: %v", err)
 	}
-	return strings.Join(lines, "\n")
+	return string(data)
 }
 
-// TestReportTakesOverFrameOnFinish verifies the completion contract: with a
-// report registered, executorFinishedMsg shows the report instead of quitting,
-// keeps the UI open for the exit key, and replaces the task list/log pane.
-func TestReportTakesOverFrameOnFinish(t *testing.T) {
-	m := newReportModel(t, func(results TaskResult) string {
-		return "FINAL REPORT\nvalue: hello"
-	}, 1)
-
-	_, cmd := m.Update(executorFinishedMsg{})
-	if cmd != nil {
-		if _, ok := cmd().(tea.QuitMsg); ok {
-			t.Fatal("report must keep the UI open; auto-exit must not fire")
-		}
-	}
-	if !m.reportActive {
-		t.Fatal("expected the report to take over the frame")
-	}
-	if !m.waitingForExit {
-		t.Fatal("expected the UI to wait for the exit key")
+// TestPrintFinalReport pins the output contract: the renderer's block prints
+// as-is with exactly one trailing newline; an empty or whitespace-only result
+// (or no renderer) prints nothing.
+func TestPrintFinalReport(t *testing.T) {
+	var buf bytes.Buffer
+	opts := Options{Report: func(results TaskResult) string { return "line1\nline2\n\n\n" }}
+	printFinalReport(&buf, opts, nil)
+	if got := buf.String(); got != "line1\nline2\n" {
+		t.Fatalf("expected trimmed content with one trailing newline, got %q", got)
 	}
 
-	view := m.View().Content
-	for _, want := range []string{"FINAL REPORT", "value: hello", "press Enter"} {
-		if !strings.Contains(view, want) {
-			t.Fatalf("expected report view to contain %q, got:\n%s", want, view)
-		}
-	}
-	if strings.Contains(view, "Task 0") {
-		t.Fatalf("expected the task list to be replaced by the report, got:\n%s", view)
+	buf.Reset()
+	opts.Report = func(results TaskResult) string { return "   \n\t\n " }
+	printFinalReport(&buf, opts, nil)
+	if buf.Len() != 0 {
+		t.Fatalf("expected whitespace-only report to print nothing, got %q", buf.String())
 	}
 
-	// The exit prompt must still work: Enter quits.
-	_, cmd = m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
-	if cmd == nil {
-		t.Fatal("expected a command from Enter after the report")
-	}
-	if _, ok := cmd().(tea.QuitMsg); !ok {
-		t.Fatalf("expected Enter to quit after the report, got %T", cmd())
+	buf.Reset()
+	printFinalReport(&buf, Options{}, nil)
+	if buf.Len() != 0 {
+		t.Fatalf("expected no renderer to print nothing, got %q", buf.String())
 	}
 }
 
-// TestReportScrollKeys verifies the navigation keys drive the report viewport
-// while the report is on screen, without moving the task selection.
-func TestReportScrollKeys(t *testing.T) {
-	m := newReportModel(t, func(results TaskResult) string {
-		return longReport(60)
-	}, 2)
-	m.Update(taskStartedMsg{ID: "task-0", At: time.Now()})
-	m.Update(executorFinishedMsg{})
-	if !m.reportActive {
-		t.Fatal("expected the report to take over the frame")
-	}
-
-	if off := m.reportViewport.YOffset(); off != 0 {
-		t.Fatalf("expected the report to start at the top, offset %d", off)
-	}
-
-	m.Update(tea.KeyPressMsg(tea.Key{Text: "j"}))
-	if off := m.reportViewport.YOffset(); off != 1 {
-		t.Fatalf("expected one-line scroll down, offset %d", off)
-	}
-
-	m.Update(tea.KeyPressMsg(tea.Key{Text: "G"}))
-	if off := m.reportViewport.YOffset(); off <= 1 {
-		t.Fatalf("expected G to jump to the bottom, offset %d", off)
-	}
-
-	m.Update(tea.KeyPressMsg(tea.Key{Text: "g"}))
-	if off := m.reportViewport.YOffset(); off != 0 {
-		t.Fatalf("expected g to jump to the top, offset %d", off)
-	}
-
-	// Scrolling up at the top must stay clamped, and task selection must
-	// never move while the report is on screen.
-	m.Update(tea.KeyPressMsg(tea.Key{Text: "k"}))
-	if off := m.reportViewport.YOffset(); off != 0 {
-		t.Fatalf("expected scrolling up at the top to clamp, offset %d", off)
-	}
-	if m.selected != 0 {
-		t.Fatalf("report keys must not move the task selection, selected=%d", m.selected)
+// TestPrintFinalReportPanicContained verifies a panicking renderer degrades
+// to "no report" instead of taking the finished run down with it.
+func TestPrintFinalReportPanicContained(t *testing.T) {
+	var buf bytes.Buffer
+	opts := Options{Report: func(results TaskResult) string { panic("renderer exploded") }}
+	printFinalReport(&buf, opts, nil)
+	if buf.Len() != 0 {
+		t.Fatalf("expected a panicking renderer to print nothing, got %q", buf.String())
 	}
 }
 
-// TestReportPageKeys verifies page-level navigation (space / PgDn / PgUp)
-// moves the report viewport a page at a time while the report is on screen.
-func TestReportPageKeys(t *testing.T) {
-	m := newReportModel(t, func(results TaskResult) string {
-		return longReport(120)
-	}, 1)
-	m.Update(executorFinishedMsg{})
-	if !m.reportActive {
-		t.Fatal("expected the report to take over the frame")
-	}
+// TestReportPrintedAfterCleanConsoleRun verifies the end-to-end contract in
+// console mode: after a clean run the report prints to stdout as plain text,
+// and the renderer receives the results the steps produced.
+func TestReportPrintedAfterCleanConsoleRun(t *testing.T) {
+	out := captureStdout(t)
+	reported := make(chan TaskResult, 1)
 
-	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeySpace}))
-	off := m.reportViewport.YOffset()
-	if off == 0 {
-		t.Fatal("expected space to page down the report")
-	}
-
-	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyPgDown}))
-	off2 := m.reportViewport.YOffset()
-	if off2 <= off {
-		t.Fatalf("expected PgDn to page further down, offset %d (was %d)", off2, off)
-	}
-
-	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyPgUp}))
-	if off3 := m.reportViewport.YOffset(); off3 >= off2 {
-		t.Fatalf("expected PgUp to page back up, offset %d (was %d)", off3, off2)
-	}
-
-	// Page keys must not move the task selection.
-	if m.selected != 0 {
-		t.Fatalf("report page keys must not move the task selection, selected=%d", m.selected)
-	}
-}
-
-// TestReportBackKeyReturnsToTaskView verifies the back key (b / h / left)
-// deactivates the report and restores the task view with the run's final
-// state, while the exit keys keep exiting.
-func TestReportBackKeyReturnsToTaskView(t *testing.T) {
-	m := newReportModel(t, func(results TaskResult) string {
-		return "FINAL REPORT"
-	}, 2)
-	m.Update(taskStartedMsg{ID: "task-0", At: time.Now()})
-	m.Update(taskFinishedMsg{ID: "task-0", At: time.Now()})
-	m.Update(executorFinishedMsg{})
-	if !m.reportActive {
-		t.Fatal("expected the report to take over the frame")
-	}
-
-	m.Update(tea.KeyPressMsg(tea.Key{Text: "b"}))
-	if m.reportActive {
-		t.Fatal("expected b to deactivate the report")
-	}
-	if !m.waitingForExit {
-		t.Fatal("expected the UI to still wait for the exit key after going back")
-	}
-
-	view := m.View().Content
-	if !strings.Contains(view, "Task 0") || !strings.Contains(view, "Task 1") {
-		t.Fatalf("expected the task view to be back, got:\n%s", view)
-	}
-	if strings.Contains(view, "FINAL REPORT") {
-		t.Fatalf("expected the report to be gone after going back, got:\n%s", view)
-	}
-
-	// Enter must still quit from the task view once the run is finished.
-	_, cmd := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
-	if cmd == nil {
-		t.Fatal("expected a command from Enter after going back")
-	}
-	if _, ok := cmd().(tea.QuitMsg); !ok {
-		t.Fatalf("expected Enter to quit after going back, got %T", cmd())
-	}
-
-	// h / left are equivalent back keys.
-	m2 := newReportModel(t, func(results TaskResult) string { return "R" }, 1)
-	m2.Update(executorFinishedMsg{})
-	m2.Update(tea.KeyPressMsg(tea.Key{Text: "h"}))
-	if m2.reportActive {
-		t.Fatal("expected h to deactivate the report")
-	}
-	m2.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyLeft}))
-	// Pressing the back key again in the task view must be a no-op, not quit.
-	m3 := newReportModel(t, func(results TaskResult) string { return "R" }, 1)
-	m3.Update(tea.KeyPressMsg(tea.Key{Text: "b"}))
-	if m3.reportActive {
-		t.Fatal("b must not activate the report")
-	}
-}
-
-// TestReportReopenAfterBack verifies the round trip: b leaves the report,
-// the exit prompt points at r while it is hidden, and r brings the report
-// back at the same scroll position.
-func TestReportReopenAfterBack(t *testing.T) {
-	m := newReportModel(t, func(results TaskResult) string {
-		return longReport(60)
-	}, 2)
-	m.Update(executorFinishedMsg{})
-	if !m.reportActive {
-		t.Fatal("expected the report to take over the frame")
-	}
-
-	// Scroll partway down so the test can verify the position survives.
-	m.Update(tea.KeyPressMsg(tea.Key{Text: "j"}))
-	m.Update(tea.KeyPressMsg(tea.Key{Text: "j"}))
-	offset := m.reportViewport.YOffset()
-	if offset != 2 {
-		t.Fatalf("expected offset 2 after two line scrolls, got %d", offset)
-	}
-
-	m.Update(tea.KeyPressMsg(tea.Key{Text: "b"}))
-	if m.reportActive {
-		t.Fatal("expected b to deactivate the report")
-	}
-	back := m.View().Content
-	if !strings.Contains(back, "r to reopen the report") {
-		t.Fatalf("expected the exit prompt to point at r, got:\n%s", back)
-	}
-
-	m.Update(tea.KeyPressMsg(tea.Key{Text: "r"}))
-	if !m.reportActive {
-		t.Fatal("expected r to reopen the report")
-	}
-	if off := m.reportViewport.YOffset(); off != offset {
-		t.Fatalf("expected the scroll position to survive the round trip, offset %d (was %d)", off, offset)
-	}
-	reopened := m.View().Content
-	if !strings.Contains(reopened, "report line 002") {
-		t.Fatalf("expected the report content back on screen, got:\n%s", reopened)
-	}
-	if strings.Contains(reopened, "r to reopen") {
-		t.Fatal("the reopen hint must only show while the report is hidden")
-	}
-
-	// r while the report is already on screen is a no-op, not a reset.
-	m.Update(tea.KeyPressMsg(tea.Key{Text: "r"}))
-	if !m.reportActive {
-		t.Fatal("expected the report to stay on screen")
-	}
-	if off := m.reportViewport.YOffset(); off != offset {
-		t.Fatalf("expected r on the report to be a no-op, offset %d (was %d)", off, offset)
-	}
-}
-
-// TestReopenKeyNoopWithoutReport pins that r only works when a non-empty
-// report was actually rendered: no renderer, or an empty one, keeps the
-// task view untouched.
-func TestReopenKeyNoopWithoutReport(t *testing.T) {
-	cases := []struct {
-		name   string
-		render ReportRenderer
-	}{
-		{"no renderer", nil},
-		{"empty renderer", func(results TaskResult) string { return "   \n " }},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			m := newReportModel(t, tc.render, 1)
-			m.Update(executorFinishedMsg{})
-			m.Update(tea.KeyPressMsg(tea.Key{Text: "r"}))
-			if m.reportActive {
-				t.Fatal("r must not activate a report that was never rendered")
-			}
-			if !strings.Contains(m.View().Content, "Task 0") {
-				t.Fatal("expected the task view to stay on screen")
-			}
-		})
-	}
-}
-
-// TestReportFooterOmitsProgressBar pins item 2 of issue #7: the finished
-// report shows a slim footer (navigation hints) instead of the task view's
-// progress bar and run counts.
-func TestReportFooterOmitsProgressBar(t *testing.T) {
-	m := newReportModel(t, func(results TaskResult) string {
-		return "FINAL REPORT"
-	}, 3)
-	m.Update(taskStartedMsg{ID: "task-0", At: time.Now()})
-	m.Update(executorFinishedMsg{})
-	if !m.reportActive {
-		t.Fatal("expected the report to take over the frame")
-	}
-
-	view := m.View().Content
-	if strings.Contains(view, "▰") || strings.Contains(view, "▱") {
-		t.Fatalf("report footer must not render the progress bar, got:\n%s", view)
-	}
-	if strings.Contains(view, "3/3") {
-		t.Fatalf("report footer must not render run counts, got:\n%s", view)
-	}
-	for _, want := range []string{"b back", "PgUp"} {
-		if !strings.Contains(view, want) {
-			t.Fatalf("expected report footer to contain %q, got:\n%s", want, view)
-		}
-	}
-}
-
-// TestEmptyReportKeepsAutoExit pins the opt-out: a renderer that returns
-// nothing leaves the normal completion flow (auto-exit) untouched.
-func TestEmptyReportKeepsAutoExit(t *testing.T) {
-	m := newReportModel(t, func(results TaskResult) string {
-		return "   \n\t\n "
-	}, 1)
-
-	_, cmd := m.Update(executorFinishedMsg{})
-	if m.reportActive {
-		t.Fatal("an empty report must not take over the frame")
-	}
-	if m.waitingForExit {
-		t.Fatal("expected auto-exit to stay in control")
-	}
-	if cmd == nil {
-		t.Fatal("expected a quit command from auto-exit")
-	}
-	if _, ok := cmd().(tea.QuitMsg); !ok {
-		t.Fatalf("expected auto-exit to quit, got %T", cmd())
-	}
-}
-
-// TestReportRendererPanicIsContained verifies a panicking renderer degrades
-// to the normal completion flow instead of taking the UI down.
-func TestReportRendererPanicIsContained(t *testing.T) {
-	m := newReportModel(t, func(results TaskResult) string {
-		panic("renderer exploded")
-	}, 1)
-
-	_, cmd := m.Update(executorFinishedMsg{})
-	if m.reportActive {
-		t.Fatal("a panicking renderer must not take over the frame")
-	}
-	if cmd == nil {
-		t.Fatal("expected a quit command from auto-exit")
-	}
-	if _, ok := cmd().(tea.QuitMsg); !ok {
-		t.Fatalf("expected auto-exit to quit, got %T", cmd())
-	}
-}
-
-// TestReportIgnoredInConsoleMode pins the scope: the renderer never runs in
-// console mode (WithTUI(false)).
-func TestReportIgnoredInConsoleMode(t *testing.T) {
-	rendered := false
+	valueKey := NewKey[string]("report.value")
 	p := NewPipeline()
-	p.Step("alpha", func(_ context.Context, _ *StepContext) error { return nil })
+	p.Step("gather", func(_ context.Context, sc *StepContext) error {
+		valueKey.Set(sc, "payload")
+		return nil
+	}, StepTitle("Gather"), StepProvides(valueKey))
 
 	h := startConsoleHandle(t, p, WithReport(func(results TaskResult) string {
-		rendered = true
-		return "should never render"
+		reported <- results
+		return "FINAL REPORT\nvalue: payload"
 	}))
-	if err := h.Wait(); err != nil {
+	if err := awaitWait(t, h); err != nil {
 		t.Fatalf("Wait error: %v", err)
 	}
-	if rendered {
-		t.Fatal("report renderer must not run in console mode")
+
+	select {
+	case results := <-reported:
+		if v, ok := valueKey.From(results); !ok || v != "payload" {
+			t.Fatalf("expected the renderer to receive step results, got %v (ok=%v)", v, ok)
+		}
+	case <-time.After(waitTestTimeout):
+		t.Fatal("report renderer was never called")
+	}
+
+	got := readStdoutFile(t, out)
+	if !strings.Contains(got, "FINAL REPORT") || !strings.Contains(got, "value: payload") {
+		t.Fatalf("expected the report on stdout, got:\n%s", got)
 	}
 }
 
-// TestFullRuntimeShowsReportThenExits drives the whole TUI runtime headlessly:
-// the run finishes, the report takes over the frame (holding the UI open even
-// with auto-exit on), the renderer receives the produced results, and Enter
-// brings the program down so Wait returns.
-func TestFullRuntimeShowsReportThenExits(t *testing.T) {
+// TestReportNotRenderedOnCancel pins the gating: a canceled run never renders
+// the report.
+func TestReportNotRenderedOnCancel(t *testing.T) {
+	out := captureStdout(t)
+	called := make(chan struct{}, 1)
+
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
+
+	p := NewPipeline()
+	p.Step("blocker", func(_ context.Context, _ *StepContext) error {
+		<-release
+		return nil
+	})
+
+	h := startConsoleHandle(t, p, WithReport(func(results TaskResult) string {
+		select {
+		case called <- struct{}{}:
+		default:
+		}
+		return "SHOULD NEVER PRINT"
+	}))
+
+	// Wait until the step is actually running before canceling.
+	deadline := time.After(waitTestTimeout)
+	started := false
+	for !started {
+		select {
+		case ev, ok := <-h.Events():
+			if !ok {
+				t.Fatal("event stream closed before the step started")
+			}
+			if _, ok := ev.(TaskStarted); ok {
+				started = true
+			}
+		case <-deadline:
+			t.Fatal("step never started")
+		}
+	}
+
+	h.Cancel()
+	if err := awaitWait(t, h); err != nil {
+		t.Fatalf("Wait error: %v", err)
+	}
+	unblock()
+
+	select {
+	case <-called:
+		t.Fatal("a canceled run must not render the report")
+	case <-time.After(200 * time.Millisecond):
+		// renderer did not run — right
+	}
+	if got := readStdoutFile(t, out); strings.Contains(got, "SHOULD NEVER PRINT") {
+		t.Fatalf("a canceled run must not print the report, got:\n%s", got)
+	}
+}
+
+// TestReportPrintedDespiteStepFailure pins the semantics: a run that finishes
+// cleanly with a failed step still renders the report (the run was not
+// canceled), while Wait still reports the step error.
+func TestReportPrintedDespiteStepFailure(t *testing.T) {
+	out := captureStdout(t)
+	reported := make(chan struct{}, 1)
+
+	p := NewPipeline()
+	p.Step("bad", func(_ context.Context, _ *StepContext) error {
+		return errors.New("boom")
+	})
+
+	h := startConsoleHandle(t, p, WithReport(func(results TaskResult) string {
+		reported <- struct{}{}
+		return "FINAL REPORT DESPITE FAILURE"
+	}))
+	if err := awaitWait(t, h); err == nil {
+		t.Fatal("expected the step error from Wait")
+	}
+
+	select {
+	case <-reported:
+	case <-time.After(waitTestTimeout):
+		t.Fatal("report renderer was never called")
+	}
+	if got := readStdoutFile(t, out); !strings.Contains(got, "FINAL REPORT DESPITE FAILURE") {
+		t.Fatalf("expected the report on stdout despite the step failure, got:\n%s", got)
+	}
+}
+
+// TestFullRuntimePrintsReportThenExits drives the whole TUI runtime
+// headlessly: the run finishes, the UI exits on its own (the report no longer
+// overrides auto-exit — there is nothing to read in the UI anymore), the
+// renderer receives the produced results, and the report prints to the
+// terminal once the UI is gone.
+func TestFullRuntimePrintsReportThenExits(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	inputR, inputW := io.Pipe()
 	t.Cleanup(func() { inputW.Close() })
+
+	out := captureStdout(t)
+	reported := make(chan TaskResult, 1)
 
 	resultKey := NewKey[string]("demo.value")
 	specs, err := stepsToSpecs([]Step{
@@ -398,7 +235,6 @@ func TestFullRuntimeShowsReportThenExits(t *testing.T) {
 		t.Fatalf("stepsToSpecs: %v", err)
 	}
 
-	reported := make(chan TaskResult, 1)
 	opts := applyOptions([]Option{
 		WithAutoExit(true),
 		WithReport(func(results TaskResult) string {
@@ -407,11 +243,7 @@ func TestFullRuntimeShowsReportThenExits(t *testing.T) {
 		}),
 	})
 
-	var modelRef *model
 	h, err := startTUIRuntimeWithProgram(ctx, specs, opts, func(m tea.Model, programOpts ...tea.ProgramOption) *tea.Program {
-		if mm, ok := m.(*model); ok {
-			modelRef = mm
-		}
 		return tea.NewProgram(m, append(programOpts,
 			tea.WithInput(inputR),
 			tea.WithOutput(io.Discard),
@@ -422,55 +254,10 @@ func TestFullRuntimeShowsReportThenExits(t *testing.T) {
 		t.Fatalf("startTUIRuntime: %v", err)
 	}
 
-	waitDone := make(chan error, 1)
-	go func() { waitDone <- h.Wait() }()
-
-	// Wait for the run to finish.
-	finished := false
-	deadline := time.After(5 * time.Second)
-	for !finished {
-		select {
-		case ev, ok := <-h.Events():
-			if !ok {
-				t.Fatal("event stream closed before RunFinished")
-			}
-			if _, ok := ev.(RunFinished); ok {
-				finished = true
-			}
-		case <-deadline:
-			t.Fatal("run did not finish in time")
-		}
-	}
-
-	// Give the bridge a moment, then assert the report held the UI open:
-	// with auto-exit on, the program would already be down without it.
-	time.Sleep(150 * time.Millisecond)
-	select {
-	case err := <-waitDone:
-		t.Fatalf("program exited without showing the report: %v", err)
-	case <-time.After(150 * time.Millisecond):
-	}
-
-	if _, err := inputW.Write([]byte("\r")); err != nil {
-		t.Fatalf("write enter: %v", err)
-	}
-
-	select {
-	case err := <-waitDone:
-		if err != nil {
-			t.Fatalf("Wait returned error: %v", err)
-		}
-	case <-time.After(exitTestTimeout):
-		t.Fatal("program did not exit after Enter")
-	}
-
-	// The program has exited, so the model is no longer mutating: it is
-	// safe to inspect.
-	if modelRef == nil {
-		t.Fatal("model was not captured")
-	}
-	if !modelRef.reportActive {
-		t.Fatal("expected the report to have taken over the frame")
+	// No key is ever sent: with auto-exit on, the program must come down on
+	// its own now that the report no longer holds the UI open.
+	if err := awaitWait(t, h); err != nil {
+		t.Fatalf("Wait error: %v", err)
 	}
 
 	select {
@@ -478,7 +265,93 @@ func TestFullRuntimeShowsReportThenExits(t *testing.T) {
 		if v, ok := resultKey.From(results); !ok || v != "payload" {
 			t.Fatalf("expected the renderer to receive step results, got %v (ok=%v)", v, ok)
 		}
-	case <-time.After(exitTestTimeout):
+	case <-time.After(waitTestTimeout):
 		t.Fatal("report renderer was never called")
+	}
+
+	if got := readStdoutFile(t, out); !strings.Contains(got, "FINAL REPORT") || !strings.Contains(got, "value: payload") {
+		t.Fatalf("expected the report on stdout after the run, got:\n%s", got)
+	}
+}
+
+// TestReportNotRenderedOnCancelTUI covers the TUI runtime's gating: canceling
+// a running pipeline exits the program without rendering the report.
+func TestReportNotRenderedOnCancelTUI(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	inputR, inputW := io.Pipe()
+	t.Cleanup(func() { inputW.Close() })
+
+	out := captureStdout(t)
+	called := make(chan struct{}, 1)
+
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
+
+	specs, err := stepsToSpecs([]Step{
+		NewStep("blocker", func(_ context.Context, _ *StepContext) error {
+			<-release
+			return nil
+		}, StepTitle("Blocker")),
+	})
+	if err != nil {
+		t.Fatalf("stepsToSpecs: %v", err)
+	}
+
+	opts := applyOptions([]Option{
+		WithAutoExit(true),
+		WithReport(func(results TaskResult) string {
+			select {
+			case called <- struct{}{}:
+			default:
+			}
+			return "SHOULD NEVER PRINT"
+		}),
+	})
+
+	h, err := startTUIRuntimeWithProgram(ctx, specs, opts, func(m tea.Model, programOpts ...tea.ProgramOption) *tea.Program {
+		return tea.NewProgram(m, append(programOpts,
+			tea.WithInput(inputR),
+			tea.WithOutput(io.Discard),
+			tea.WithoutRenderer(),
+		)...)
+	})
+	if err != nil {
+		t.Fatalf("startTUIRuntime: %v", err)
+	}
+
+	deadline := time.After(waitTestTimeout)
+	started := false
+	for !started {
+		select {
+		case ev, ok := <-h.Events():
+			if !ok {
+				t.Fatal("event stream closed before the step started")
+			}
+			if _, ok := ev.(TaskStarted); ok {
+				started = true
+			}
+		case <-deadline:
+			t.Fatal("step never started")
+		}
+	}
+
+	h.Cancel()
+	if err := awaitWait(t, h); err != nil {
+		t.Fatalf("Wait error: %v", err)
+	}
+	unblock()
+
+	select {
+	case <-called:
+		t.Fatal("a canceled run must not render the report")
+	case <-time.After(200 * time.Millisecond):
+		// renderer did not run — right
+	}
+	if got := readStdoutFile(t, out); strings.Contains(got, "SHOULD NEVER PRINT") {
+		t.Fatalf("a canceled run must not print the report, got:\n%s", got)
 	}
 }

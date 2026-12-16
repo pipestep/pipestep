@@ -36,6 +36,9 @@ type controller struct {
 	mu           sync.Mutex
 	activeErrors []error
 	startedAt    time.Time
+	// finishedCleanly records that the run loop completed all tasks without
+	// cancellation. The final report prints only after a clean finish.
+	finishedCleanly bool
 
 	program   *tea.Program
 	programMu sync.Mutex
@@ -167,6 +170,9 @@ func (c *controller) Run() {
 
 	for {
 		if c.allTasksCompleted() {
+			c.mu.Lock()
+			c.finishedCleanly = true
+			c.mu.Unlock()
 			c.bus.publish(RunFinished{})
 			return
 		}
@@ -749,6 +755,14 @@ func (c *controller) finish() {
 
 func (c *controller) Result() error {
 	return <-c.done
+}
+
+// runFinishedCleanly reports whether the run loop completed all tasks
+// without cancellation. The final report prints only after a clean finish.
+func (c *controller) runFinishedCleanly() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.finishedCleanly
 }
 
 func (c *controller) Cancel() {
