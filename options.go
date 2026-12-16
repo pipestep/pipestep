@@ -111,13 +111,14 @@ func WithConsoleWriter(writer ConsoleWriter) Option {
 
 // WithReport registers a final report renderer for TUI mode. When the run
 // finishes normally, the renderer is called with a snapshot of the produced
-// results and its output takes over the TUI frame as a full-width, scrollable
-// panel — the UI then waits for the usual exit key, overriding auto-exit so
-// the report can be read. Navigation keys scroll and page through it; b (or
-// h / left arrow) goes back to the task view with the run's final state, and
-// r brings the report back. Return an empty (or whitespace-only) string to
-// keep the normal completion flow instead. The report is ignored in console
-// mode (WithTUI(false)).
+// results and its output takes over the TUI frame edge to edge — borderless,
+// no chrome — as a scrollable view; shape its layout (sections, separators,
+// colors) in the renderer. The UI then waits for the usual exit key,
+// overriding auto-exit so the report can be read. Navigation keys scroll and
+// page through it; b (or h / left arrow) goes back to the task view with the
+// run's final state, and r brings the report back. Return an empty (or
+// whitespace-only) string to keep the normal completion flow instead. The
+// report is ignored in console mode (WithTUI(false)).
 func WithReport(render ReportRenderer) Option {
 	return func(o *Options) {
 		o.Report = render
@@ -126,7 +127,7 @@ func WithReport(render ReportRenderer) Option {
 
 // ReportRenderer renders the final report from the results produced by the
 // run. Return any string block — plain text or lipgloss-styled — that the TUI
-// displays in a full-width panel when the run finishes.
+// displays edge to edge, without chrome, when the run finishes.
 type ReportRenderer func(results TaskResult) string
 
 // StatusBarRenderer renders a summary string about the current run.

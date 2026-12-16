@@ -681,32 +681,30 @@ func (m *model) styledReportContent(content string) string {
 	return strings.Join(styled, "\n")
 }
 
-// sizeReportViewport fits the report pane to the current window: full width
-// minus the pane border and padding, spanning the body area.
+// sizeReportViewport fits the report viewport to the current window: the
+// full frame, edge to edge — no border or padding allowance, because the
+// report renders without pane chrome.
 func (m *model) sizeReportViewport() {
-	inner := m.width - 4 // border + horizontal padding of the report pane
-	if inner < 1 {
-		inner = 1
+	width := m.width
+	if width < 1 {
+		width = 1
 	}
-	m.reportViewport.SetWidth(inner)
+	m.reportViewport.SetWidth(width)
 	m.reportViewport.SetHeight(m.bodyHeight())
 }
 
 // viewReport renders the final report taking over the frame: header, the
-// report pane, the slim report footer (no progress bar), and the exit prompt.
+// report content, the slim report footer (no progress bar), and the exit
+// prompt. The report renders edge to edge with no pane chrome: the renderer
+// shapes its own layout and pipestep adds none of its own.
 func (m *model) viewReport() tea.View {
 	m.adjustLayout()
-
-	pane := m.opts.Theme.Panes.Viewport.
-		Width(m.reportViewport.Width()).
-		Height(m.reportViewport.Height()).
-		Render(m.reportViewport.View())
 
 	sections := make([]string, 0, 4)
 	if header := m.renderHeader(); header != "" {
 		sections = append(sections, header)
 	}
-	sections = append(sections, pane)
+	sections = append(sections, m.reportViewport.View())
 	if footer := m.renderFooter(); footer != "" {
 		sections = append(sections, footer)
 	}

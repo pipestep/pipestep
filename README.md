@@ -209,7 +209,7 @@ When the final report is on screen (see below):
 
 ### Final report
 
-For "pipeline as data gathering, report as the product" workflows, register a renderer with `WithReport`. When the run finishes normally, it is called with a snapshot of the produced results, and its output takes over the TUI frame as a full-width, scrollable panel. Auto-exit is overridden while a report is shown, so the UI waits for `Enter` (or `Ctrl+C`) before the program exits and `Wait` returns:
+For "pipeline as data gathering, report as the product" workflows, register a renderer with `WithReport`. When the run finishes normally, it is called with a snapshot of the produced results, and its output takes over the TUI frame edge to edge — borderless, no chrome — as a scrollable view. Shape its layout (sections, separators, colors) in the renderer; pipestep prints what you return. Auto-exit is overridden while a report is shown, so the UI waits for `Enter` (or `Ctrl+C`) before the program exits and `Wait` returns:
 
 ```go
 err := pipestep.Run(ctx, configurePipeline,

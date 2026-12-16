@@ -154,6 +154,35 @@ func TestReportPageKeys(t *testing.T) {
 	}
 }
 
+// TestReportRendersFullBleed pins the report's full-bleed rendering: the
+// viewport spans the whole window width with no pane chrome (border or
+// padding) around it, so the report reads as plain full-width output instead
+// of a bordered log dump.
+func TestReportRendersFullBleed(t *testing.T) {
+	m := newReportModel(t, func(results TaskResult) string {
+		return "FINAL REPORT\n" + longReport(60)
+	}, 2)
+	m.Update(taskStartedMsg{ID: "task-0", At: time.Now()})
+	m.Update(executorFinishedMsg{})
+	if !m.reportActive {
+		t.Fatal("expected the report to take over the frame")
+	}
+
+	if w := m.reportViewport.Width(); w != 100 {
+		t.Fatalf("expected the report viewport to span the full window width, got %d (window is 100)", w)
+	}
+
+	view := m.View().Content
+	for _, chrome := range []string{"╭", "╮", "╰", "╯", "│"} {
+		if strings.Contains(view, chrome) {
+			t.Fatalf("the report must render without pane chrome, found %q in:\n%s", chrome, view)
+		}
+	}
+	if !strings.Contains(view, "FINAL REPORT") {
+		t.Fatalf("expected the report content on screen, got:\n%s", view)
+	}
+}
+
 // TestReportBackKeyReturnsToTaskView verifies the back key (b / h / left)
 // deactivates the report and restores the task view with the run's final
 // state, while the exit keys keep exiting.
