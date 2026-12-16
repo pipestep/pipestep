@@ -6,15 +6,15 @@ import (
 	"os"
 	"time"
 
-	"github.com/clui/clui"
+	"github.com/pipestep/pipestep"
 	"github.com/spf13/cobra"
 )
 
 var (
-	cobraTargetKey  = clui.NewKey[string]("release.target")
-	cobraBuildKey   = clui.NewKey[string]("release.build")
-	cobraApproveKey = clui.NewKey[bool]("release.approved")
-	cobraSummaryKey = clui.NewKey[string]("release.summary")
+	cobraTargetKey  = pipestep.NewKey[string]("release.target")
+	cobraBuildKey   = pipestep.NewKey[string]("release.build")
+	cobraApproveKey = pipestep.NewKey[bool]("release.approved")
+	cobraSummaryKey = pipestep.NewKey[string]("release.summary")
 )
 
 const (
@@ -26,7 +26,7 @@ const (
 func main() {
 	root := &cobra.Command{
 		Use:   "shipper",
-		Short: "Ship releases with CLUI and Cobra",
+		Short: "Ship releases with pipestep and Cobra",
 	}
 
 	releaseCmd := &cobra.Command{
@@ -41,31 +41,31 @@ func main() {
 
 	// Bind builds the pipeline when the command runs (so flags shape it),
 	// validates and executes it, then hands control back to Cobra.
-	clui.Bind(releaseCmd, func(cmd *cobra.Command, args []string) (*clui.Pipeline, error) {
-		pipeline := clui.NewPipeline()
+	pipestep.Bind(releaseCmd, func(cmd *cobra.Command, args []string) (*pipestep.Pipeline, error) {
+		pipeline := pipestep.NewPipeline()
 		pipeline.Step("config", configureFromFlags(target, dryRun),
-			clui.StepTitle("Prepare"),
-			clui.StepProvides(cobraTargetKey, cobraSummaryKey),
+			pipestep.StepTitle("Prepare"),
+			pipestep.StepProvides(cobraTargetKey, cobraSummaryKey),
 		)
 		pipeline.Step("build", buildRelease,
-			clui.StepTitle("Build"),
-			clui.StepNeeds(cobraTargetKey),
-			clui.StepProvides(cobraBuildKey),
+			pipestep.StepTitle("Build"),
+			pipestep.StepNeeds(cobraTargetKey),
+			pipestep.StepProvides(cobraBuildKey),
 		)
-		pipeline.Ask(clui.Confirm(
+		pipeline.Ask(pipestep.Confirm(
 			"approve",
 			"Deploy Confirmation",
 			cobraApproveKey,
 			"Deploy the freshly built artifact?",
 			!dryRun,
-			clui.ConfirmDescription("Skip this step to keep the build for later."),
+			pipestep.ConfirmDescription("Skip this step to keep the build for later."),
 		))
 		pipeline.Step("deploy", deployRelease(dryRun),
-			clui.StepTitle("Deploy"),
-			clui.StepNeeds(cobraBuildKey, cobraTargetKey, cobraApproveKey),
+			pipestep.StepTitle("Deploy"),
+			pipestep.StepNeeds(cobraBuildKey, cobraTargetKey, cobraApproveKey),
 		)
 		return pipeline, nil
-	}, clui.WithTitle("Cobra Release Pipeline"))
+	}, pipestep.WithTitle("Cobra Release Pipeline"))
 
 	root.AddCommand(releaseCmd)
 
@@ -75,8 +75,8 @@ func main() {
 	}
 }
 
-func configureFromFlags(target string, dryRun bool) clui.StepFunc {
-	return func(ctx context.Context, step *clui.StepContext) error {
+func configureFromFlags(target string, dryRun bool) pipestep.StepFunc {
+	return func(ctx context.Context, step *pipestep.StepContext) error {
 		cobraTargetKey.Set(step, target)
 		cobraSummaryKey.Set(step, fmt.Sprintf("release target: %s", target))
 		step.Info("resolved target flag")
@@ -88,7 +88,7 @@ func configureFromFlags(target string, dryRun bool) clui.StepFunc {
 	}
 }
 
-func buildRelease(ctx context.Context, step *clui.StepContext) error {
+func buildRelease(ctx context.Context, step *pipestep.StepContext) error {
 	target := cobraTargetKey.MustFromStep(step)
 	step.Info("building release package")
 	time.Sleep(buildDuration)
@@ -99,8 +99,8 @@ func buildRelease(ctx context.Context, step *clui.StepContext) error {
 	return nil
 }
 
-func deployRelease(dryRun bool) clui.StepFunc {
-	return func(ctx context.Context, step *clui.StepContext) error {
+func deployRelease(dryRun bool) pipestep.StepFunc {
+	return func(ctx context.Context, step *pipestep.StepContext) error {
 		if dryRun {
 			step.Warn("deployment skipped (dry run)")
 			return nil

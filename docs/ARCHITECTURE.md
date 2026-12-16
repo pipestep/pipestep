@@ -1,6 +1,6 @@
-# CLUI Architecture Guide
+# pipestep Architecture Guide
 
-This document describes the structure, data flow, and integration points for the CLUI task runner library.
+This document describes the structure, data flow, and integration points for the pipestep task runner library.
 
 ## High-Level Overview
 
@@ -12,7 +12,7 @@ This document describes the structure, data flow, and integration points for the
 
 ## Runtime Entrypoints
 
-- `Pipeline.Start` / `clui.Start` (`pipeline.go`, `runtime.go`) is the entrypoint: it validates the graph via `Plan`, applies option overrides, wires the controller to a view (TUI or console), and returns a `Handle` immediately. `clui.Run` is `Start` + `Wait` sugar.
+- `Pipeline.Start` / `pipestep.Start` (`pipeline.go`, `runtime.go`) is the entrypoint: it validates the graph via `Plan`, applies option overrides, wires the controller to a view (TUI or console), and returns a `Handle` immediately. `pipestep.Run` is `Start` + `Wait` sugar.
 - `Pipeline.Plan` (`plan.go`) performs the graph checks — duplicate IDs, dangling `consumes` keys (with did-you-mean suggestions), keys produced by multiple steps, self-dependencies, and cycles — so wiring mistakes fail before any work starts instead of hanging at runtime. `Plan.Render` prints a human-readable preview (dry-run support).
 - Questions join the same graph: `Pipeline.Ask` wraps a `QuestionSpec` as a step, so questions participate in dependency validation like any other work.
 - `startRuntime` picks the view: `startTUIRuntime` (Bubble Tea program + event bridge) or `startConsoleRuntime` (event loop printing to stdout/stderr). Both return the same `Handle` type.
@@ -87,5 +87,5 @@ This document describes the structure, data flow, and integration points for the
 
 - `examples/pipeline` demonstrates a themed end-to-end pipeline with `huh` questions, custom theme, status bar, and typed keys.
 - `examples/console` shows a console-only flow with logging and JSON output.
-- `examples/cobra` illustrates Cobra command wiring via `clui.Bind` that mixes steps and interactive approval paths.
+- `examples/cobra` illustrates Cobra command wiring via `pipestep.Bind` that mixes steps and interactive approval paths.
 - `examples/handle` demonstrates plan → start → events → typed results.

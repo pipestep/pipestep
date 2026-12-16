@@ -1,6 +1,6 @@
 # Releasing
 
-`clui` uses the same release stack as `pf`: [semantic-release](https://semantic-release.gitbook.io/)
+`pipestep` uses the same release stack as `pf`: [semantic-release](https://semantic-release.gitbook.io/)
 driven by conventional commits, automated through GitHub Actions — plus a
 two-branch model: `dev` integrates daily work and publishes pre-releases, and
 a `dev` → `main` merge is the release gate that publishes a stable version.
@@ -34,11 +34,11 @@ Releases), so the branches never drift in conflict-prone ways.
   `releaseBodyTemplate`. Pre-releases are marked as pre-releases on the
   Releases page.
 - **Source code archives** (`Source code (zip)` / `Source code (tar.gz)`) —
-  generated automatically by GitHub from the tag. `clui` is a library: no
+  generated automatically by GitHub from the tag. `pipestep` is a library: no
   binary builds, no GoReleaser.
 - pkg.go.dev indexes the tag automatically.
 
-**The GitHub Releases page is the changelog.** `clui` deliberately keeps no
+**The GitHub Releases page is the changelog.** `pipestep` deliberately keeps no
 in-repo `CHANGELOG.md`: a bot-maintained changelog file would conflict on every
 `dev` → `main` merge in the two-branch model (this is why `pf` ships without
 one either).
@@ -48,9 +48,9 @@ one either).
 Pre-releases are valid Go module versions and strictly opt-in:
 
 ```bash
-go get github.com/clui/clui@v0.3.0-dev.4   # pin a specific dev pre-release
-go get github.com/clui/clui@dev            # or track the dev branch head
-go get github.com/clui/clui@latest         # latest stable — never a pre-release
+go get github.com/pipestep/pipestep@v0.3.0-dev.4   # pin a specific dev pre-release
+go get github.com/pipestep/pipestep@dev            # or track the dev branch head
+go get github.com/pipestep/pipestep@latest         # latest stable — never a pre-release
 ```
 
 ## Commit conventions
@@ -121,10 +121,10 @@ from there.
 
 ## Go module versioning
 
-- The module path is `github.com/clui/clui` (no `/vN` suffix), valid through
+- The module path is `github.com/pipestep/pipestep` (no `/vN` suffix), valid through
   **v1.x**. Tags must be `vX.Y.Z` for the Go checksum database and pkg.go.dev.
 - **v2.0.0 is a breaking structural change**: the module path must become
-  `github.com/clui/clui/v2` (go.mod plus every import). Plan it as a
+  `github.com/pipestep/pipestep/v2` (go.mod plus every import). Plan it as a
   deliberate migration, not a routine release.
 - The `"version": "local"` field in `package.json` is intentional: this repo is
   not an npm package. **Git tags are the single source of truth for versions.**
@@ -142,13 +142,21 @@ unaffected. Node version is pinned in `.nvmrc` (24).
 after the GitHub repo exists:
 
 ```bash
-# 0. Commit everything first (with conventional messages), then:
-gh repo create clui/clui --public --source=. --remote=origin   # adds remote, no push yet
+# 0. Create the org + repo FIRST, in the browser signed into your PERSONAL
+#    github.com account: organization "pipestep" (Free plan), then a public
+#    repo named "pipestep" WITHOUT initializing README/.gitignore/license.
+#    (gh cannot create orgs; if you've run
+#    `gh auth login --hostname github.com` with your personal account,
+#    `gh repo create pipestep/pipestep --public --source=. --remote=origin`
+#    also works and adds the remote below.)
 
-# 1. Mark the initial release point:
+# 1. Point git at it (skip if `gh repo create --remote` already did):
+git remote add origin https://github.com/pipestep/pipestep.git
+
+# 2. Mark the initial release point:
 git tag v0.0.1
 
-# 2. Push the tag BEFORE the branches, so the first semantic-release runs see
+# 3. Push the tag BEFORE the branches, so the first semantic-release runs see
 #    v0.0.1 as the last release (otherwise they analyze the whole
 #    pre-convention history):
 git push origin v0.0.1
@@ -156,7 +164,7 @@ git push -u origin main
 git branch dev                # dev starts at the same commit as main
 git push origin dev
 
-# 3. Optional: publish the GitHub Release page for v0.0.1
+# 4. Optional: publish the GitHub Release page for v0.0.1
 gh release create v0.0.1 --title "v0.0.1" --notes "Initial public release."
 ```
 
@@ -187,7 +195,7 @@ extra secrets or tokens.
 
 ## FAQ
 
-- **Where is the changelog?** The [Releases page](https://github.com/clui/clui/releases)
+- **Where is the changelog?** The [Releases page](https://github.com/pipestep/pipestep/releases)
   — every version has generated notes there. There is deliberately no in-repo
   `CHANGELOG.md`.
 - **Why did a merge to `dev` publish something?** The house rules: `feat` →

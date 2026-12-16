@@ -1,12 +1,12 @@
-# clui
+# pipestep
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/clui/clui.svg)](https://pkg.go.dev/github.com/clui/clui)
-[![Go Report Card](https://goreportcard.com/badge/github.com/clui/clui)](https://goreportcard.com/report/github.com/clui/clui)
-[![CI](https://github.com/clui/clui/actions/workflows/ci.yml/badge.svg)](https://github.com/clui/clui/actions/workflows/ci.yml)
+[![Go Reference](https://pkg.go.dev/badge/github.com/pipestep/pipestep.svg)](https://pkg.go.dev/github.com/pipestep/pipestep)
+[![Go Report Card](https://goreportcard.com/badge/github.com/pipestep/pipestep)](https://goreportcard.com/report/github.com/pipestep/pipestep)
+[![CI](https://github.com/pipestep/pipestep/actions/workflows/ci.yml/badge.svg)](https://github.com/pipestep/pipestep/actions/workflows/ci.yml)
 
-**A small pipeline runner for polished terminal workflows.** Describe your steps, wire them with typed keys, and `clui` renders live progress (Bubble Tea TUI, with a clean console fallback), interleaves interactive questions, and fails fast on wiring mistakes.
+**A small pipeline runner for polished terminal workflows.** Describe your steps, wire them with typed keys, and `pipestep` renders live progress (Bubble Tea TUI, with a clean console fallback), interleaves interactive questions, and fails fast on wiring mistakes.
 
-## Why clui
+## Why pipestep
 
 - One obvious path: build a `Pipeline`, validate it with `Plan`, run it with `Start`.
 - Dependency wiring is checked before anything runs — typos, cycles, and duplicate producers produce readable errors, not hangs.
@@ -17,13 +17,13 @@
 Try the experience straight from the module:
 
 ```bash
-go run github.com/clui/clui/examples/pipeline
+go run github.com/pipestep/pipestep/examples/pipeline
 ```
 
 Prefer streaming logs only?
 
 ```bash
-go run github.com/clui/clui/examples/console
+go run github.com/pipestep/pipestep/examples/console
 ```
 
 ---
@@ -37,25 +37,25 @@ import (
 	"context"
 	"fmt"
 
-	clui "github.com/clui/clui"
+	pipestep "github.com/pipestep/pipestep"
 )
 
-var processedKey = clui.NewKey[string]("data.processed")
+var processedKey = pipestep.NewKey[string]("data.processed")
 
 func main() {
-	err := clui.Run(context.Background(), func(p *clui.Pipeline) {
-		p.Step("process", func(ctx context.Context, step *clui.StepContext) error {
+	err := pipestep.Run(context.Background(), func(p *pipestep.Pipeline) {
+		p.Step("process", func(ctx context.Context, step *pipestep.StepContext) error {
 			step.Progress(0.25, "warming up")
 			fmt.Println("doing work...")           // captured and shown per task
 			processedKey.Set(step, "result")       // typed output
 			return nil
-		}, clui.StepTitle("Process input"))
+		}, pipestep.StepTitle("Process input"))
 
-		p.Step("report", func(ctx context.Context, step *clui.StepContext) error {
+		p.Step("report", func(ctx context.Context, step *pipestep.StepContext) error {
 			fmt.Println("received:", processedKey.MustFromStep(step))
 			return nil
-		}, clui.StepTitle("Report results"), clui.StepNeeds(processedKey))
-	}, clui.WithTitle("My Pipeline"))
+		}, pipestep.StepTitle("Report results"), pipestep.StepNeeds(processedKey))
+	}, pipestep.WithTitle("My Pipeline"))
 
 	if err != nil {
 		panic(err)
@@ -63,22 +63,22 @@ func main() {
 }
 ```
 
-`clui.Run` blocks until the pipeline finishes. Add `clui.WithTUI(false)` for console-only output. The full control surface is `Start`, below.
+`pipestep.Run` blocks until the pipeline finishes. Add `pipestep.WithTUI(false)` for console-only output. The full control surface is `Start`, below.
 
 ### Plans, handles, and results
 
 `Start` **validates the graph before anything runs** (typos in keys, cycles, duplicate IDs fail fast with a readable error) and returns a `Handle` you can use to observe, cancel, and read the results of the run:
 
 ```go
-pipeline := clui.NewPipeline()
-pipeline.Step("fetch", fetch, clui.StepProvides(rawKey))
-pipeline.Step("process", process, clui.StepNeeds(rawKey), clui.StepProvides(processedKey))
+pipeline := pipestep.NewPipeline()
+pipeline.Step("fetch", fetch, pipestep.StepProvides(rawKey))
+pipeline.Step("process", process, pipestep.StepNeeds(rawKey), pipestep.StepProvides(processedKey))
 
 // Optional: inspect (or print for --dry-run style output) before executing.
 plan, err := pipeline.Plan()
 fmt.Print(plan.Render())
 
-handle, err := pipeline.Start(ctx, clui.WithTitle("My Pipeline"))
+handle, err := pipeline.Start(ctx, pipestep.WithTitle("My Pipeline"))
 if err != nil {
 	return err // validation failed; nothing ran
 }
@@ -93,7 +93,7 @@ go func() {
 }()
 
 err = handle.Wait() // nil on success; otherwise one *StepError per failed step
-var stepErr *clui.StepError
+var stepErr *pipestep.StepError
 if errors.As(err, &stepErr) {
 	log.Printf("step %q failed: %v", stepErr.ID, stepErr.Err)
 }
@@ -102,29 +102,29 @@ if errors.As(err, &stepErr) {
 processed, ok := processedKey.From(handle.Results())
 ```
 
-Other handle capabilities: `handle.Cancel()` to stop the run, `handle.State()` for a live `RunSummary`, and per-step timeouts via `clui.StepTimeout(d)`.
+Other handle capabilities: `handle.Cancel()` to stop the run, `handle.State()` for a live `RunSummary`, and per-step timeouts via `pipestep.StepTimeout(d)`.
 
 See `go run ./examples/handle` for a complete runnable version.
 
 ### Step essentials
 
-- Declare strongly typed keys at package level with `clui.NewKey[T]("store.token")`.
-- Wire dependencies with `clui.StepNeeds(...)` / `clui.StepProvides(...)` — every consumed key must be produced by exactly one step, enforced at plan time.
+- Declare strongly typed keys at package level with `pipestep.NewKey[T]("store.token")`.
+- Wire dependencies with `pipestep.StepNeeds(...)` / `pipestep.StepProvides(...)` — every consumed key must be produced by exactly one step, enforced at plan time.
 - Publish outputs with `key.Set(step, value)`; read them with `key.FromStep(step)` / `key.MustFromStep(step)`.
 - Report progress with `step.Progress(percent, note)` while regular `fmt.Print*` output is captured automatically per task — even in parallel mode.
-- Tune execution with `clui.StepGroup("deploy")`, `clui.StepRetries(3)`, `clui.StepContinueOnError()`, and `clui.StepTimeout(d)` to serialize critical sections, retry flaky work, survive non-fatal failures, or bound slow steps.
-- Reuse steps with `clui.NewStep(id, run, opts...)`.
+- Tune execution with `pipestep.StepGroup("deploy")`, `pipestep.StepRetries(3)`, `pipestep.StepContinueOnError()`, and `pipestep.StepTimeout(d)` to serialize critical sections, retry flaky work, survive non-fatal failures, or bound slow steps.
+- Reuse steps with `pipestep.NewStep(id, run, opts...)`.
 
 ### Pipeline helpers
 
-- `clui.Start(ctx, build, opts...)` / `(*clui.Pipeline).Start(ctx, opts...)` — validate the graph, then execute immediately, returning a `Handle` (wait, cancel, results, events). The recommended entry point.
-- `clui.Run(ctx, build, opts...)` — blocking sugar: `Start` + `Wait`.
-- `(*clui.Pipeline).Plan()` — validate the graph and get a `*Plan`; `plan.Render()` prints a human-readable preview (handy for `--dry-run`).
-- `clui.NewPipeline()` — assemble a pipeline ahead of time and call `Start` later.
-- `(*clui.Pipeline).Step(id, run, opts...)` — append a step using the option helpers (`clui.StepTitle`, `clui.StepNeeds`, `clui.StepProvides`, `clui.StepTimeout`, ...).
-- `(*clui.Pipeline).Ask(spec)` — interleave an interactive prompt alongside automated work; `clui.Confirm`, `clui.Text`, and `clui.SelectQuestion` build the common ones with typed keys.
-- `clui.NewStep(id, run, opts...)` — construct reusable step definitions.
-- `clui.NewRunner(defaultOpts...)` — an injectable `Runner` value with your preferred defaults (no global state).
+- `pipestep.Start(ctx, build, opts...)` / `(*pipestep.Pipeline).Start(ctx, opts...)` — validate the graph, then execute immediately, returning a `Handle` (wait, cancel, results, events). The recommended entry point.
+- `pipestep.Run(ctx, build, opts...)` — blocking sugar: `Start` + `Wait`.
+- `(*pipestep.Pipeline).Plan()` — validate the graph and get a `*Plan`; `plan.Render()` prints a human-readable preview (handy for `--dry-run`).
+- `pipestep.NewPipeline()` — assemble a pipeline ahead of time and call `Start` later.
+- `(*pipestep.Pipeline).Step(id, run, opts...)` — append a step using the option helpers (`pipestep.StepTitle`, `pipestep.StepNeeds`, `pipestep.StepProvides`, `pipestep.StepTimeout`, ...).
+- `(*pipestep.Pipeline).Ask(spec)` — interleave an interactive prompt alongside automated work; `pipestep.Confirm`, `pipestep.Text`, and `pipestep.SelectQuestion` build the common ones with typed keys.
+- `pipestep.NewStep(id, run, opts...)` — construct reusable step definitions.
+- `pipestep.NewRunner(defaultOpts...)` — an injectable `Runner` value with your preferred defaults (no global state).
 
 ---
 
@@ -140,8 +140,8 @@ See `go run ./examples/handle` for a complete runnable version.
 
 Choose how steps are scheduled with `WithExecutionMode`:
 
-- `clui.Sequential` (default): runs one step at a time in the order provided, blocking on dependencies.
-- `clui.Parallel`: starts any step whose dependencies are already satisfied.
+- `pipestep.Sequential` (default): runs one step at a time in the order provided, blocking on dependencies.
+- `pipestep.Parallel`: starts any step whose dependencies are already satisfied.
 - Combine execution mode with step-level groups (`StepGroup`) to serialize deployments or fan out workers.
 
 ### Error handling and cancellation
@@ -155,14 +155,14 @@ If a step returns an error it is marked failed and reported through `Wait` as a 
 Questions are steps too — they run inline in the pipeline and their answers become typed results for downstream steps:
 
 ```go
-approvedKey := clui.NewKey[bool]("publish.approved")
-pipeline.Ask(clui.Confirm("approve", "Approval", approvedKey, "Ship it?", true))
+approvedKey := pipestep.NewKey[bool]("publish.approved")
+pipeline.Ask(pipestep.Confirm("approve", "Approval", approvedKey, "Ship it?", true))
 ```
 
-- `clui.Confirm(...)` records a boolean answer.
-- `clui.Text(...)` records a string answer (placeholder, validation, suggestions, char limit).
-- `clui.SelectQuestion(...)` records one choice from a list.
-- `clui.HuhQuestion(...)` is the escape hatch: build a raw `huh.Form` plus a collector. The builder receives a snapshot of the results produced so far, so forms can branch on earlier answers.
+- `pipestep.Confirm(...)` records a boolean answer.
+- `pipestep.Text(...)` records a string answer (placeholder, validation, suggestions, char limit).
+- `pipestep.SelectQuestion(...)` records one choice from a list.
+- `pipestep.HuhQuestion(...)` is the escape hatch: build a raw `huh.Form` plus a collector. The builder receives a snapshot of the results produced so far, so forms can branch on earlier answers.
 
 When a question completes, its summary lines are appended to the log and the produced keys become available downstream.
 
@@ -193,7 +193,7 @@ When a question completes, its summary lines are appended to the log and the pro
 
 ## Integrating with Cobra commands
 
-`clui.Bind` wires a command to a pipeline builder. The builder runs when the command executes (so flags and args shape the pipeline), the pipeline is validated and run, and any original `RunE` runs afterwards:
+`pipestep.Bind` wires a command to a pipeline builder. The builder runs when the command executes (so flags and args shape the pipeline), the pipeline is validated and run, and any original `RunE` runs afterwards:
 
 ```go
 func newDeployCmd() *cobra.Command {
@@ -202,12 +202,12 @@ func newDeployCmd() *cobra.Command {
 		Short: "Deploy the latest build",
 	}
 
-	clui.Bind(cmd, func(cmd *cobra.Command, args []string) (*clui.Pipeline, error) {
-		p := clui.NewPipeline()
-		p.Step("sync", syncConfig, clui.StepProvides(configKey))
-		p.Ask(clui.Confirm("approve", "Approval", approvedKey, "Deploy?", true))
+	pipestep.Bind(cmd, func(cmd *cobra.Command, args []string) (*pipestep.Pipeline, error) {
+		p := pipestep.NewPipeline()
+		p.Step("sync", syncConfig, pipestep.StepProvides(configKey))
+		p.Ask(pipestep.Confirm("approve", "Approval", approvedKey, "Deploy?", true))
 		return p, nil
-	}, clui.WithTitle("Release Pipeline"))
+	}, pipestep.WithTitle("Release Pipeline"))
 
 	return cmd
 }
@@ -219,15 +219,15 @@ See `go run ./examples/cobra` for the full pattern.
 
 ## Testing
 
-- **Step functions in isolation**: `clui.NewTestStepContext(clui.TaskResult{key.TaskKey(): seed})` builds a `*StepContext` seeded with results — call your step function and assert on `sc.Result()` without running a pipeline.
+- **Step functions in isolation**: `pipestep.NewTestStepContext(pipestep.TaskResult{key.TaskKey(): seed})` builds a `*StepContext` seeded with results — call your step function and assert on `sc.Result()` without running a pipeline.
 - **Whole pipelines**: start them with `WithTUI(false)` and assert on `handle.Wait()`, `handle.Results()`, and `handle.State()`.
-- **Injectable runner**: `clui.NewRunner(defaultOpts...)` returns a `Runner` value — pass it into dependency containers or test doubles; there is no global runner to reset.
+- **Injectable runner**: `pipestep.NewRunner(defaultOpts...)` returns a `Runner` value — pass it into dependency containers or test doubles; there is no global runner to reset.
 
 ---
 
 ## Console mode and headless environments
 
-When `WithTUI(false)` is supplied, `clui` emits progress, logs, and results to stdout in a lightweight textual format (`-> step started`, `[id] log line`, ...). This works well for CI logs or when Bubble Tea is unavailable.
+When `WithTUI(false)` is supplied, `pipestep` emits progress, logs, and results to stdout in a lightweight textual format (`-> step started`, `[id] log line`, ...). This works well for CI logs or when Bubble Tea is unavailable.
 
 `WithAutoExit(false)` keeps the UI open after completion so users can review logs. Use `WithMaxHeight` to prevent overly tall renders when embedding the TUI inside another interface.
 
@@ -235,7 +235,7 @@ When `WithTUI(false)` is supplied, `clui` emits progress, logs, and results to s
 
 ## Theming and status bar
 
-`Theme` defines lipgloss styles for every surface (header title and hints, panes, log text, per-status badges, task list meta column). Start with `clui.DefaultTheme()` and mutate the styles you care about before passing it through `WithTheme`.
+`Theme` defines lipgloss styles for every surface (header title and hints, panes, log text, per-status badges, task list meta column). Start with `pipestep.DefaultTheme()` and mutate the styles you care about before passing it through `WithTheme`.
 
 The TUI ships with sensible chrome out of the box: a header row with live status counters (`✓`/`✗`/`●`/`○`) and an elapsed timer, per-step spinners and progress, and a footer with an overall progress bar and key hints.
 
@@ -247,7 +247,7 @@ The status bar renderer receives a `RunSummary` (`Completed`, `Failed`, `Running
 
 - `examples/pipeline`: the full showcase — steps, typed keys, progress, questions (`Confirm`, `Text`, custom `HuhQuestion`), custom theme and status bar.
 - `examples/console`: streaming output with `WithTUI(false)`.
-- `examples/cobra`: integrating pipelines into Cobra commands via `clui.Bind`.
+- `examples/cobra`: integrating pipelines into Cobra commands via `pipestep.Bind`.
 - `examples/handle`: plan → start → events → typed results.
 
 Run them with `go run ./examples/<name>`.
@@ -256,7 +256,7 @@ Run them with `go run ./examples/<name>`.
 
 ## Documentation
 
-- Package reference: [pkg.go.dev](https://pkg.go.dev/github.com/clui/clui), generated from `doc.go` and doc comments.
+- Package reference: [pkg.go.dev](https://pkg.go.dev/github.com/pipestep/pipestep), generated from `doc.go` and doc comments.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): module map and data flow of the current code.
 - [docs/DESIGN.md](docs/DESIGN.md): target design, decisions, and rationale.
 
@@ -273,4 +273,4 @@ Run them with `go run ./examples/<name>`.
 
 - Follow updates and changelog entries in the GitHub releases feed.
 - File feature requests with context on the workflow you are automating—sample steps and desired output help a ton.
-- If you're using `clui` in production, let us know! Success stories guide the roadmap and help prioritize future work.
+- If you're using `pipestep` in production, let us know! Success stories guide the roadmap and help prioritize future work.

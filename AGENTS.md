@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Go library (`github.com/clui/clui`) that wraps step pipelines in a Bubble Tea TUI with a console fallback. The entire library lives in the root package `clui`; `examples/{pipeline,console,cobra,handle}` are separate `main` packages. `docs/ARCHITECTURE.md` has the full module map.
+Go library (`github.com/pipestep/pipestep`) that wraps step pipelines in a Bubble Tea TUI with a console fallback. The entire library lives in the root package `pipestep`; `examples/{pipeline,console,cobra,handle}` are separate `main` packages. `docs/ARCHITECTURE.md` has the full module map.
 
 ## Commands
 
@@ -17,7 +17,7 @@ Go library (`github.com/clui/clui`) that wraps step pipelines in a Bubble Tea TU
 - `StepRetries(n)` means **n total attempts** (min 1), not n extra retries; attempts are normalized to ≥1 in `NewStep`/`toTaskSpec`.
 - Steps share data through a result store keyed by `TaskKey`; a downstream step only starts once every key in its needs list is present. Prefer typed keys (`NewKey[T]`, `key.Set`, `key.MustFromStep`) over raw string keys.
 - Tests only exercise console mode (`WithTUI(false)`); TUI behavior is not covered by tests — verify manually with the examples. `go test -race` needs a C compiler (gcc), which is not installed in this environment.
-- This working copy IS a git repository. Baseline: tag `baseline-pre-rewrite` (pre-refactor snapshot; a plain copy also exists at `X:\git\clui-backup-20261215`). Target design lives in `docs/DESIGN.md`.
+- This working copy IS a git repository. Baseline: tag `baseline-pre-rewrite` (pre-refactor snapshot). Target design lives in `docs/DESIGN.md`.
 - One validation regime: every run goes through `Pipeline.Plan` graph validation (dangling keys with did-you-mean, cycles, duplicate producers, duplicate IDs — fail fast before work starts). The legacy lenient path (`RunSteps`/`RunTasksUI`/string keys/`TaskSpec`) was removed in the lean rewrite; do not reintroduce unvalidated entry points.
 - The engine publishes domain `Event`s over an `eventBus`; the TUI consumes them through the `forwardEvents` bridge that translates to `tea.Msg` values. Keep `model.go`'s message vocabulary (`taskStartedMsg`, ...) stable — `model_v2_smoke_test.go` drives it directly.
 - `Handle.Events()` is a best-effort tap: subscribers that fall behind have events dropped by design. Never block the run loop on a subscriber.

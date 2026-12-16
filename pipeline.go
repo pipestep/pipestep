@@ -1,4 +1,4 @@
-package clui
+package pipestep
 
 import (
 	"context"
@@ -30,9 +30,9 @@ func (p *Pipeline) Add(step Step) *Pipeline {
 // Step defines and appends a new Step using the builder-style helpers:
 //
 //	pipeline.Step("build", buildBinaries,
-//		clui.StepTitle("Build binaries"),
-//		clui.StepNeeds(manifestKey),
-//		clui.StepProvides(artifactKey),
+//		pipestep.StepTitle("Build binaries"),
+//		pipestep.StepNeeds(manifestKey),
+//		pipestep.StepProvides(artifactKey),
 //	)
 func (p *Pipeline) Step(id string, run StepFunc, opts ...StepOption) *Pipeline {
 	if p == nil {
@@ -43,7 +43,7 @@ func (p *Pipeline) Step(id string, run StepFunc, opts ...StepOption) *Pipeline {
 
 // Ask appends an interactive question to the pipeline:
 //
-//	pipeline.Ask(clui.Confirm("approve", "Approval", approvedKey, "Ship it?", true))
+//	pipeline.Ask(pipestep.Confirm("approve", "Approval", approvedKey, "Ship it?", true))
 func (p *Pipeline) Ask(spec QuestionSpec) *Pipeline {
 	if p == nil {
 		return p
@@ -57,7 +57,7 @@ func (p *Pipeline) Ask(spec QuestionSpec) *Pipeline {
 // Use [Plan.Render] for a human-readable preview (handy for --dry-run).
 func (p *Pipeline) Plan() (*Plan, error) {
 	if p == nil {
-		return nil, fmt.Errorf("clui: nil pipeline")
+		return nil, fmt.Errorf("pipestep: nil pipeline")
 	}
 	specs, err := stepsToSpecs(p.steps)
 	if err != nil {
@@ -73,7 +73,7 @@ func (p *Pipeline) Plan() (*Plan, error) {
 // returning immediately with a [Handle] for waiting, cancelling, observing
 // events, and reading results:
 //
-//	h, err := p.Start(ctx, clui.WithTitle("Release"))
+//	h, err := p.Start(ctx, pipestep.WithTitle("Release"))
 //	if err != nil {
 //		return err // validation failed; nothing ran
 //	}

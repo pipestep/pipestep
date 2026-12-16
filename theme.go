@@ -1,4 +1,4 @@
-package clui
+package pipestep
 
 import "charm.land/lipgloss/v2"
 

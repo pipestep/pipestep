@@ -1,6 +1,6 @@
-# Contributing to clui
+# Contributing to pipestep
 
-Thanks for investing time in improving the project! Our goal is to make `clui` a welcoming home for anyone building terminal-first workflows. The notes below explain how to set up your environment, propose changes, and collaborate effectively.
+Thanks for investing time in improving the project! Our goal is to make `pipestep` a welcoming home for anyone building terminal-first workflows. The notes below explain how to set up your environment, propose changes, and collaborate effectively.
 
 ## Before you start
 
@@ -13,8 +13,8 @@ Thanks for investing time in improving the project! Our goal is to make `clui` a
 1. Install the latest Go toolchain (>= 1.25 – see `go.mod` for the canonical version).
 2. Fork and clone the repository:
    ```bash
-   git clone https://github.com/<your-gh-handle>/clui.git
-   cd clui
+   git clone https://github.com/<your-gh-handle>/pipestep.git
+   cd pipestep
    ```
 3. Install dependencies (Go modules handles this automatically the first time you build or test).
 
@@ -98,7 +98,7 @@ When filing an issue:
 - Share an outline of the pipeline or question setup that reproduces the behavior.
 - Attach screenshots or logs when possible. Redact secrets before posting.
 
-Feature requests are easier to prioritize when you describe the workflow you are automating and why `clui` is a good fit.
+Feature requests are easier to prioritize when you describe the workflow you are automating and why `pipestep` is a good fit.
 
 ## Thank you
 

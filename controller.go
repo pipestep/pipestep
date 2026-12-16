@@ -1,4 +1,4 @@
-package clui
+package pipestep
 
 import (
 	"context"
@@ -440,7 +440,7 @@ func (c *controller) launchTask(ctx context.Context, task *taskWrapper) {
 func (c *controller) runQuestion(ctx context.Context, task *taskWrapper) (TaskResult, error) {
 	question := task.spec.question
 	if question == nil {
-		return nil, errors.New("clui: missing question spec")
+		return nil, errors.New("pipestep: missing question spec")
 	}
 
 	c.deliverEvent(&taskProgressEvent{
@@ -505,7 +505,7 @@ func (c *controller) runDetachedQuestion(ctx context.Context, task *taskWrapper,
 	if pauseErr != nil {
 		c.deliverEvent(&taskLogEvent{
 			taskID: task.spec.id,
-			line:   fmt.Sprintf("[clui] unable to pause UI: %v", pauseErr),
+			line:   fmt.Sprintf("[pipestep] unable to pause UI: %v", pauseErr),
 		})
 	}
 	if paused {
@@ -513,7 +513,7 @@ func (c *controller) runDetachedQuestion(ctx context.Context, task *taskWrapper,
 			if err := c.resumeUI(); err != nil {
 				c.deliverEvent(&taskLogEvent{
 					taskID: task.spec.id,
-					line:   fmt.Sprintf("[clui] unable to resume UI: %v", err),
+					line:   fmt.Sprintf("[pipestep] unable to resume UI: %v", err),
 				})
 			}
 		}()
@@ -529,7 +529,7 @@ func (c *controller) runInlineQuestion(ctx context.Context, task *taskWrapper, q
 		return nil, nil, err
 	}
 	if form == nil {
-		return nil, nil, fmt.Errorf("clui: inline question %s missing form", question.id)
+		return nil, nil, fmt.Errorf("pipestep: inline question %s missing form", question.id)
 	}
 
 	session := newInlineQuestionSession(task.spec.id, form, gather)

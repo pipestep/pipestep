@@ -1,4 +1,4 @@
-package clui
+package pipestep
 
 import (
 	"context"
@@ -154,7 +154,7 @@ func newStepContext(writer ConsoleWriter, store *resultStore, reporter taskRepor
 // NewTestStepContext builds a StepContext seeded with results, for unit
 // testing step functions without running a pipeline:
 //
-//	sc := clui.NewTestStepContext(clui.TaskResult{key.TaskKey(): "seed"})
+//	sc := pipestep.NewTestStepContext(pipestep.TaskResult{key.TaskKey(): "seed"})
 //	err := myStepFunc(context.Background(), sc)
 //	// inspect sc.Result(), assert on outputs
 func NewTestStepContext(seed TaskResult) *StepContext {
@@ -255,7 +255,7 @@ func (sc *StepContext) Result() TaskResult {
 // stepsToSpecs converts pipeline steps into internal task specs.
 func stepsToSpecs(steps []Step) ([]taskSpec, error) {
 	if len(steps) == 0 {
-		return nil, fmt.Errorf("clui: no steps provided")
+		return nil, fmt.Errorf("pipestep: no steps provided")
 	}
 
 	specs := make([]taskSpec, 0, len(steps))
@@ -283,10 +283,10 @@ func stepsToSpecs(steps []Step) ([]taskSpec, error) {
 
 func (s Step) toTaskSpec() (taskSpec, error) {
 	if s.id == "" {
-		return taskSpec{}, fmt.Errorf("clui: step missing ID")
+		return taskSpec{}, fmt.Errorf("pipestep: step missing ID")
 	}
 	if s.run == nil {
-		return taskSpec{}, fmt.Errorf("clui: step %q missing Run function", s.id)
+		return taskSpec{}, fmt.Errorf("pipestep: step %q missing Run function", s.id)
 	}
 
 	title := s.title

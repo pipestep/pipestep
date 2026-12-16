@@ -1,4 +1,4 @@
-package clui
+package pipestep
 
 import (
 	"context"
@@ -45,7 +45,7 @@ func HuhQuestion(
 				return nil, nil, err
 			}
 			if form == nil {
-				return nil, nil, fmt.Errorf("clui: huh question %s missing form", id)
+				return nil, nil, fmt.Errorf("pipestep: huh question %s missing form", id)
 			}
 			if err := form.Run(); err != nil {
 				return nil, nil, err
@@ -60,13 +60,13 @@ func HuhQuestion(
 
 func validateQuestionSpec(spec *QuestionSpec) error {
 	if spec == nil {
-		return fmt.Errorf("clui: question spec is nil")
+		return fmt.Errorf("pipestep: question spec is nil")
 	}
 	if spec.id == "" {
-		return fmt.Errorf("clui: question missing ID")
+		return fmt.Errorf("pipestep: question missing ID")
 	}
 	if spec.run == nil {
-		return fmt.Errorf("clui: question %s missing Run function", spec.id)
+		return fmt.Errorf("pipestep: question %s missing Run function", spec.id)
 	}
 	return nil
 }
@@ -130,7 +130,7 @@ func ConfirmValidate(validate func(bool) error) ConfirmOption {
 
 // Confirm creates a boolean prompt that stores the answer under key:
 //
-//	pipeline.Ask(clui.Confirm("approve", "Approval", approvedKey, "Ship it?", true))
+//	pipeline.Ask(pipestep.Confirm("approve", "Approval", approvedKey, "Ship it?", true))
 func Confirm(id, title string, key Key[bool], prompt string, defaultValue bool, opts ...ConfirmOption) QuestionSpec {
 	return HuhQuestion(id, title, []TaskKey{key.TaskKey()}, func(ctx context.Context, in TaskResult) (*huh.Form, func() (TaskResult, []string, error), error) {
 		answer := defaultValue
@@ -192,7 +192,7 @@ func TextValidate(validate func(string) error) InputOption {
 
 // Text creates a single-line text prompt and stores the answer under key:
 //
-//	pipeline.Ask(clui.Text("notes", "Release Notes", notesKey, "Add a note", ""))
+//	pipeline.Ask(pipestep.Text("notes", "Release Notes", notesKey, "Add a note", ""))
 func Text(id, title string, key Key[string], prompt string, defaultValue string, opts ...InputOption) QuestionSpec {
 	return HuhQuestion(id, title, []TaskKey{key.TaskKey()}, func(ctx context.Context, in TaskResult) (*huh.Form, func() (TaskResult, []string, error), error) {
 		answer := defaultValue
@@ -238,12 +238,12 @@ func SelectValidate(validate func(string) error) SelectOption {
 // SelectQuestion creates a single-choice prompt from a list of options and
 // stores the chosen value under key. Each option is both its label and value:
 //
-//	pipeline.Ask(clui.SelectQuestion("target", "Target", targetKey,
+//	pipeline.Ask(pipestep.SelectQuestion("target", "Target", targetKey,
 //		"Where should we publish?", []string{"staging", "production"}))
 func SelectQuestion(id, title string, key Key[string], prompt string, options []string, opts ...SelectOption) QuestionSpec {
 	return HuhQuestion(id, title, []TaskKey{key.TaskKey()}, func(ctx context.Context, in TaskResult) (*huh.Form, func() (TaskResult, []string, error), error) {
 		if len(options) == 0 {
-			return nil, nil, fmt.Errorf("clui: select question %q requires at least one option", id)
+			return nil, nil, fmt.Errorf("pipestep: select question %q requires at least one option", id)
 		}
 		var answer string
 		huhOptions := make([]huh.Option[string], 0, len(options))

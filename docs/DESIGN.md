@@ -1,4 +1,4 @@
-# clui Design — Target Architecture
+# pipestep Design — Target Architecture
 
 Status: **phases 1–2 complete, phase 3 partial** (see "Status update" below) · Date: 2026-12-15 · Complements `docs/ARCHITECTURE.md` (which describes the current code).
 
@@ -18,7 +18,7 @@ Still open (phase 3 remainder): output capture opt-in flip (§5.7 — capture is
 
 ---
 
-This document proposes where `clui` should go if we redesigned it from scratch, and — because the current library works — how to get there incrementally without breaking users. The primary design constraint is the intended consumer: the `pf` CLI (`X:/git/pf`), which is dependency-injected (`samber/do`), mock-tested, still on Charm v1, and owns its own terminal.
+This document proposes where `pipestep` should go if we redesigned it from scratch, and — because the current library works — how to get there incrementally without breaking users. The primary design constraint is the intended consumer: the `pf` CLI (`X:/git/pf`), which is dependency-injected (`samber/do`), mock-tested, still on Charm v1, and owns its own terminal.
 
 ---
 
@@ -33,8 +33,8 @@ This document proposes where `clui` should go if we redesigned it from scratch, 
 ## Non-goals
 
 - Not a general workflow engine: no persistence, no resume-after-crash, no distributed workers.
-- Not a logging framework; clui renders per-step output, it does not replace the host app's logger.
-- Not a replacement for the host app's terminal ownership rules — `clui` yields the terminal when it is not driving the UI.
+- Not a logging framework; pipestep renders per-step output, it does not replace the host app's logger.
+- Not a replacement for the host app's terminal ownership rules — `pipestep` yields the terminal when it is not driving the UI.
 
 ---
 
@@ -72,7 +72,7 @@ One core idea: **the engine is a pure value-object library; every UI is a subscr
 
 ```
                  ┌────────────────────────────────────────────┐
-                 │  clui (root package — public facade)       │
+                 │  pipestep (root package — public facade)       │
                  │  Key, Step, Pipeline, Plan, Handle,        │
                  │  Events, Options, Run/Start sugar          │
                  └───────────────┬────────────────────────────┘
@@ -138,8 +138,8 @@ type Observer interface {
 // sugar:
 func ObserverFunc(fn func(Event)) Observer
 
-p.Start(ctx, clui.WithObserver(clui.ObserverFunc(func(ev clui.Event) {
-    if done, ok := ev.(clui.StepFinished); ok {
+p.Start(ctx, pipestep.WithObserver(pipestep.ObserverFunc(func(ev pipestep.Event) {
+    if done, ok := ev.(pipestep.StepFinished); ok {
         span.SetAttributes(...)
     }
 })))
@@ -154,24 +154,24 @@ The engine invokes the observer synchronously on the event loop; observers must 
 ### 5.1 Declaration — one way
 
 ```go
-p := clui.New()
+p := pipestep.New()
 
 p.Step("deps", syncDependencies)
 
 p.Step("build", buildBinaries,
-    clui.Title("Build binaries"),
-    clui.Description("cross-compile for win/linux/darwin"),
-    clui.Needs(manifestKey),          // typed Key[T] — the only key type
-    clui.Provides(artifactKey),
-    clui.Retries(2),
-    clui.Timeout(5*time.Minute),
-    clui.OnError(clui.Continue),      // clui.Fail (default) | clui.Continue | clui.Skip
+    pipestep.Title("Build binaries"),
+    pipestep.Description("cross-compile for win/linux/darwin"),
+    pipestep.Needs(manifestKey),          // typed Key[T] — the only key type
+    pipestep.Provides(artifactKey),
+    pipestep.Retries(2),
+    pipestep.Timeout(5*time.Minute),
+    pipestep.OnError(pipestep.Continue),      // pipestep.Fail (default) | pipestep.Continue | pipestep.Skip
 )
 
-p.Ask("approve", clui.Confirm("Deploy to production?", clui.DefaultYes()))
+p.Ask("approve", pipestep.Confirm("Deploy to production?", pipestep.DefaultYes()))
 ```
 
-- `StepFunc` stays `func(ctx context.Context, step *clui.StepContext) error`.
+- `StepFunc` stays `func(ctx context.Context, step *pipestep.StepContext) error`.
 - `TaskSpec`, `TaskRunner`, `TaskInputs`, `RunSteps`, `RunTasksUI` become **internal** (the low-level layer was never the documented path; parallel scheduling is an `Option`, not a TaskSpec feature).
 - `StepContext` keeps `Logf`, `Info`, `Success`, `Warn`, `Error`, `InfoJSON`, `Progress`, and gains `Writer() io.Writer` (pass to third-party libraries that print) and `Skip(reason string) error`.
 - Questions are steps (§5.6).
@@ -179,8 +179,8 @@ p.Ask("approve", clui.Confirm("Deploy to production?", clui.DefaultYes()))
 ### 5.2 Keys and data flow
 
 ```go
-var manifestKey = clui.NewKey[string]("build.manifest")
-var artifactKey = clui.NewKey[[]byte]("build.artifact")
+var manifestKey = pipestep.NewKey[string]("build.manifest")
+var artifactKey = pipestep.NewKey[[]byte]("build.artifact")
 
 // inside a step:
 artifactKey.Set(step, payload)
@@ -198,7 +198,7 @@ if artifact, ok := artifactKey.From(handle.Results()); ok { ... }
 ```go
 plan, err := p.Plan()
 if err != nil {
-    // clui: step "build" needs key "build.manifes" — no step provides it.
+    // pipestep: step "build" needs key "build.manifes" — no step provides it.
     // Did you mean "build.manifest"?
     return err
 }
@@ -206,14 +206,14 @@ fmt.Print(plan.Render())
 // deps → build → approve → deploy
 ```
 
-`Plan` validates: duplicate IDs, empty IDs, missing `Run`, **cycles**, **dangling `Needs`** (with did-you-mean suggestions via edit distance), group sanity. `Start` always plans first. `--dry-run` support falls out: `clui.WithDryRun(true)` prints the plan and executes nothing — genuinely useful for pf's Perforce workflows.
+`Plan` validates: duplicate IDs, empty IDs, missing `Run`, **cycles**, **dangling `Needs`** (with did-you-mean suggestions via edit distance), group sanity. `Start` always plans first. `--dry-run` support falls out: `pipestep.WithDryRun(true)` prints the plan and executes nothing — genuinely useful for pf's Perforce workflows.
 
 ### 5.4 Start / Handle / Results
 
 ```go
 h, err := p.Start(ctx,
-    clui.WithTitle("Release"),
-    clui.WithUI(clui.UIAuto),
+    pipestep.WithTitle("Release"),
+    pipestep.WithUI(pipestep.UIAuto),
 )
 if err != nil {
     return err // validation/config errors surface here, before anything runs
@@ -221,7 +221,7 @@ if err != nil {
 
 err = h.Wait() // blocks; returns joined, typed step errors
 if err != nil {
-    var stepErr *clui.StepError
+    var stepErr *pipestep.StepError
     if errors.As(err, &stepErr) {
         log.Printf("step %q failed: %v", stepErr.ID, stepErr.Err)
     }
@@ -244,7 +244,7 @@ type Handle interface {
 
 - `Wait` returns `errors.Join` of `*StepError{ID, Title, Err}`; `context.Canceled` from user-initiated cancel is not an error (same semantics as today, but typed).
 - Panics inside steps are recovered with the **stack preserved** in the `StepError`.
-- Blocking sugar stays: `clui.Run(ctx, build, opts...)` = `Start` + `Wait`.
+- Blocking sugar stays: `pipestep.Run(ctx, build, opts...)` = `Start` + `Wait`.
 
 ### 5.5 Runner as a value — no globals
 
@@ -257,9 +257,9 @@ type Runner interface {
 func NewRunner(opts ...Option) Runner   // instance-based; options apply as defaults
 ```
 
-- Package-level `Run`/`Start` use a lazily created default runner. Convenience stays, but globals go: `SetRunner` and `SetDefaultPrompter` are removed (pf injects `clui.Runner` through `samber/do` instead).
-- Test double: ship `clui.NewRecordRunner()` — a runner that executes steps but records events and skips the UI. pf's mock-heavy `Progresser` tests become runner + step-level unit tests.
-- Unit-test steps directly: `sc := clui.NewTestStepContext(seed...)` exposes a public constructor (today `newStepContext` is internal).
+- Package-level `Run`/`Start` use a lazily created default runner. Convenience stays, but globals go: `SetRunner` and `SetDefaultPrompter` are removed (pf injects `pipestep.Runner` through `samber/do` instead).
+- Test double: ship `pipestep.NewRecordRunner()` — a runner that executes steps but records events and skips the UI. pf's mock-heavy `Progresser` tests become runner + step-level unit tests.
+- Unit-test steps directly: `sc := pipestep.NewTestStepContext(seed...)` exposes a public constructor (today `newStepContext` is internal).
 
 ### 5.6 Questions are steps
 
@@ -267,7 +267,7 @@ One representation, one code path. `p.Ask(id, question)` appends a step whose *v
 
 - **TUI:** render the huh form inline in the main program (the existing `inline_question.go` machinery — keep it, it's good).
 - **Console/headless:** read stdin.
-- **Tests / automation:** `handle.Answer(id, value)` or `clui.WithPrompter(...)` for scripted answers.
+- **Tests / automation:** `handle.Answer(id, value)` or `pipestep.WithPrompter(...)` for scripted answers.
 
 The `ReleaseTerminal`/`RestoreTerminal`/`ClearScreen` detached path is **deleted**. The engine emits `PromptRequested` and blocks that step until answered; it never touches the terminal itself.
 
@@ -282,10 +282,10 @@ step.Writer()          // io.Writer to hand to third-party libraries
 step.Progress(0.42, "uploading")
 
 // opt-in escape hatch for legacy fmt.Println code:
-clui.WithOutputCapture()   // documented: incompatible with Parallel mode; host app must yield stdout
+pipestep.WithOutputCapture()   // documented: incompatible with Parallel mode; host app must yield stdout
 ```
 
-This removes the capture mutex entirely from the default path (fixing the hidden parallel-mode serialization), and makes clui a good citizen inside pf, which owns its terminal and logging.
+This removes the capture mutex entirely from the default path (fixing the hidden parallel-mode serialization), and makes pipestep a good citizen inside pf, which owns its terminal and logging.
 
 ### 5.8 Options — grouped by concern
 
@@ -303,9 +303,9 @@ This removes the capture mutex entirely from the default path (fixing the hidden
 One helper, in a `cobra/` subpackage so Cobra is optional:
 
 ```go
-import clui_cobra "github.com/clui/clui/cobra"
+import pipestep_cobra "github.com/pipestep/pipestep/cobra"
 
-clui_cobra.BindSteps(cmd, func(cmd *cobra.Command, args []string) ([]clui.Step, error) { ... }, opts...)
+pipestep_cobra.BindSteps(cmd, func(cmd *cobra.Command, args []string) ([]pipestep.Step, error) { ... }, opts...)
 ```
 
 `AttachToCommand` and `AttachPipelineToCommand` are removed (questions are steps now, so the two-provider signature has no reason to exist). The RunE-wrapping magic is kept inside `BindSteps` only.
@@ -316,28 +316,28 @@ clui_cobra.BindSteps(cmd, func(cmd *cobra.Command, args []string) ([]clui.Step, 
 
 ```go
 // wiring (samber/do)
-do.Provide(func(i do.Injector) (clui.Runner, error) {
-    return clui.NewRunner(), nil
+do.Provide(func(i do.Injector) (pipestep.Runner, error) {
+    return pipestep.NewRunner(), nil
 })
 
 // a pf command becomes declarative
 func (s *Shelve) run(ctx context.Context) error {
-    p := clui.New()
+    p := pipestep.New()
     p.Step("validate", s.validateChangelist)
-    p.Step("shelve", s.shelveFiles, clui.Provides(shelvedKey), clui.Title("Shelve files"))
-    p.Step("build", s.waitForTeamCity, clui.Needs(shelvedKey),
-        clui.Title("Wait for TeamCity"), clui.Timeout(10*time.Minute))
-    p.Step("unshelve", s.unshelve, clui.Needs(shelvedKey))
+    p.Step("shelve", s.shelveFiles, pipestep.Provides(shelvedKey), pipestep.Title("Shelve files"))
+    p.Step("build", s.waitForTeamCity, pipestep.Needs(shelvedKey),
+        pipestep.Title("Wait for TeamCity"), pipestep.Timeout(10*time.Minute))
+    p.Step("unshelve", s.unshelve, pipestep.Needs(shelvedKey))
 
-    h, err := p.Start(ctx, clui.WithUI(clui.UIAuto))
+    h, err := p.Start(ctx, pipestep.WithUI(pipestep.UIAuto))
     if err != nil { return err }
     return h.Wait()
 }
 ```
 
-- **DI-native:** `clui.Runner` is a value provided through the container; no globals to restore.
+- **DI-native:** `pipestep.Runner` is a value provided through the container; no globals to restore.
 - **Testing:** unit-test each step function with `NewTestStepContext`; test command wiring against `NewRecordRunner()` instead of mocking `Progresser` five ways.
-- **Terminal coexistence:** pf is on Charm v1 (`github.com/charmbracelet/*`), clui on Charm v2 (`charm.land/*`) — different module paths, no go.mod conflict. Only one TUI owns the terminal at a time, which blocking `Start`/`Wait` guarantees.
+- **Terminal coexistence:** pf is on Charm v1 (`github.com/charmbracelet/*`), pipestep on Charm v2 (`charm.land/*`) — different module paths, no go.mod conflict. Only one TUI owns the terminal at a time, which blocking `Start`/`Wait` guarantees.
 - **Migration from `Progresser`:** imperative single-shot calls (`StartSpinner`/`StopSpinner`/`WaitAndShowProgressbar`) map to single-step or short pipelines; the mock interface eventually deletes itself.
 - **OTel:** `WithObserver` → spans per step, no scraping.
 
@@ -347,7 +347,7 @@ func (s *Shelve) run(ctx context.Context) error {
 
 ### Phase 1 — Additive (no breaking changes)
 
-- `Start`/`Handle`/`Results`/`Events`/`State`, `*StepError`, `clui.NewRunner`.
+- `Start`/`Handle`/`Results`/`Events`/`State`, `*StepError`, `pipestep.NewRunner`.
 - Graph validation at `Start` (cycles, dangling keys, duplicates) + `Plan()` + `plan.Render()` + dry-run.
 - Per-step timeouts, `step.Skip`, `step.Writer()`, `step.Logf`.
 - `NewTestStepContext`, `NewRecordRunner`.
@@ -373,9 +373,9 @@ func (s *Shelve) run(ctx context.Context) error {
 
 1. **Capture default flip timing** — opt-in-only from Phase 3, or keep auto-capture on for console mode (where there is no TUI to fight) and opt-in for TUI mode?
 2. **`TaskSpec` as escape hatch** — internalize entirely, or keep it exported-but-undocumented for power users? (Proposal: internalize; re-export only if a real need appears.)
-3. **JSONL event output** — `WithUI(clui.UIJSON)`, an env var (`CLUI_OUTPUT=json`), or a Cobra flag in pf? (Proposal: view type, pf wires the flag.)
+3. **JSONL event output** — `WithUI(pipestep.UIJSON)`, an env var (`PIPESTEP_OUTPUT=json`), or a Cobra flag in pf? (Proposal: view type, pf wires the flag.)
 4. **Nested pipelines** (a step that runs a sub-pipeline with its own progress) — design for it in the event model now (`StepStarted` carries depth), implement later?
-5. **`Produces` strictness** — hard error vs. warning when a declared key is never set? (Proposal: error by default, `clui.Lenient(true)` to downgrade.)
+5. **`Produces` strictness** — hard error vs. warning when a declared key is never set? (Proposal: error by default, `pipestep.Lenient(true)` to downgrade.)
 6. **Module/versioning** — do Phases 2–3 warrant a `v2` tag, or is the deprecation window enough?
 
 ---
@@ -389,9 +389,9 @@ func (s *Shelve) run(ctx context.Context) error {
 | `RunSteps` / `RunTasksUI` | removed (internal) |
 | `TaskSpec` / `TaskRunner` / `TaskInputs` | internal |
 | `MustKey` | `NewKey` |
-| `StepNeeds("str")` / `step.Set("k", v)` / `StepAs` / `StepMustAs` | typed keys: `clui.Needs(key)`, `key.Set`, `key.From` |
+| `StepNeeds("str")` / `step.Set("k", v)` / `StepAs` / `StepMustAs` | typed keys: `pipestep.Needs(key)`, `key.Set`, `key.From` |
 | `StepGetKey` / `StepMustGetKey` | removed (use `Key` methods) |
-| `p.Question(spec)` / `QuestionTask` / `StepQuestion` | `p.Ask(id, clui.Confirm/Text/Select(...))` |
+| `p.Question(spec)` / `QuestionTask` / `StepQuestion` | `p.Ask(id, pipestep.Confirm/Text/Select(...))` |
 | `SetRunner` / `SetDefaultPrompter` | `NewRunner` / `WithPrompter` |
 | `AttachSteps` | `cobra.BindSteps` |
 | `AttachToCommand` / `AttachPipelineToCommand` | removed |

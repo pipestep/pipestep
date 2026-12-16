@@ -10,28 +10,28 @@ import (
 	"charm.land/huh/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/clui/clui"
+	"github.com/pipestep/pipestep"
 )
 
 var (
-	rawDataKey         = clui.NewKey[string]("data.raw")
-	processedDataKey   = clui.NewKey[string]("data.processed")
-	targetKey          = clui.NewKey[string]("delivery.target")
-	publishApprovalKey = clui.NewKey[bool]("publish.approved")
-	releaseNotesKey    = clui.NewKey[string]("publish.notes")
+	rawDataKey         = pipestep.NewKey[string]("data.raw")
+	processedDataKey   = pipestep.NewKey[string]("data.processed")
+	targetKey          = pipestep.NewKey[string]("delivery.target")
+	publishApprovalKey = pipestep.NewKey[bool]("publish.approved")
+	releaseNotesKey    = pipestep.NewKey[string]("publish.notes")
 )
 
 func main() {
 	ctx := context.Background()
 
 	// Customize the look-and-feel.
-	theme := clui.DefaultTheme()
+	theme := pipestep.DefaultTheme()
 	theme.AppTitle = theme.AppTitle.Foreground(lipgloss.Color("#facc15"))
 	theme.StatusBar = theme.StatusBar.Foreground(lipgloss.Color("#111827")).Background(lipgloss.Color("#facc15"))
 	theme.Panes.List = theme.Panes.List.BorderForeground(lipgloss.Color("#f97316"))
 	theme.Log = theme.Log.Foreground(lipgloss.Color("#f1f5f9"))
 
-	statusBar := func(summary clui.RunSummary) string {
+	statusBar := func(summary pipestep.RunSummary) string {
 		return fmt.Sprintf("Done %d/%d | Active %d | Failed %d | Elapsed %s",
 			summary.Completed,
 			summary.Total,
@@ -41,56 +41,56 @@ func main() {
 		)
 	}
 
-	err := clui.Run(ctx, configurePipeline,
-		clui.WithExecutionMode(clui.Sequential),
-		clui.WithLogCapacity(200),
-		clui.WithTheme(theme),
-		clui.WithStatusBar(statusBar),
-		clui.WithAutoExit(false),
-		clui.WithTitle("Demo Pipeline"),
-		clui.WithTUI(true),
-		clui.WithMaxHeight(24),
+	err := pipestep.Run(ctx, configurePipeline,
+		pipestep.WithExecutionMode(pipestep.Sequential),
+		pipestep.WithLogCapacity(200),
+		pipestep.WithTheme(theme),
+		pipestep.WithStatusBar(statusBar),
+		pipestep.WithAutoExit(false),
+		pipestep.WithTitle("Demo Pipeline"),
+		pipestep.WithTUI(true),
+		pipestep.WithMaxHeight(24),
 	)
 	if err != nil {
 		fmt.Println("error:", err)
 	}
 }
 
-func configurePipeline(p *clui.Pipeline) {
+func configurePipeline(p *pipestep.Pipeline) {
 	p.Step("fetch", fetchData,
-		clui.StepTitle("Fetch Data"),
-		clui.StepProvides(rawDataKey),
+		pipestep.StepTitle("Fetch Data"),
+		pipestep.StepProvides(rawDataKey),
 	)
 	p.Step("process", processData,
-		clui.StepTitle("Process"),
-		clui.StepNeeds(rawDataKey),
-		clui.StepProvides(processedDataKey),
+		pipestep.StepTitle("Process"),
+		pipestep.StepNeeds(rawDataKey),
+		pipestep.StepProvides(processedDataKey),
 	)
 	p.Ask(buildTargetQuestion())
-	p.Ask(clui.Confirm(
+	p.Ask(pipestep.Confirm(
 		"confirm-publish",
 		"Approval",
 		publishApprovalKey,
 		"Publish the processed payload now?",
 		true,
-		clui.ConfirmDescription("Skip to keep the results for later."),
+		pipestep.ConfirmDescription("Skip to keep the results for later."),
 	))
-	p.Ask(clui.Text(
+	p.Ask(pipestep.Text(
 		"release-notes",
 		"Release Notes",
 		releaseNotesKey,
 		"Add a release note (optional)",
 		"",
-		clui.TextPlaceholder("Summarize this run"),
-		clui.TextCharLimit(120),
+		pipestep.TextPlaceholder("Summarize this run"),
+		pipestep.TextCharLimit(120),
 	))
 	p.Step("publish", publishResults,
-		clui.StepTitle("Publish"),
-		clui.StepNeeds(processedDataKey, targetKey, publishApprovalKey, releaseNotesKey),
+		pipestep.StepTitle("Publish"),
+		pipestep.StepNeeds(processedDataKey, targetKey, publishApprovalKey, releaseNotesKey),
 	)
 }
 
-func fetchData(ctx context.Context, step *clui.StepContext) error {
+func fetchData(ctx context.Context, step *pipestep.StepContext) error {
 	for i := range 5 {
 		step.Progress(float64(i)/5.0, "fetching")
 		step.Info(fmt.Sprintf("request %d/5", i+1))
@@ -104,7 +104,7 @@ func fetchData(ctx context.Context, step *clui.StepContext) error {
 	return nil
 }
 
-func processData(ctx context.Context, step *clui.StepContext) error {
+func processData(ctx context.Context, step *pipestep.StepContext) error {
 	raw := rawDataKey.MustFromStep(step)
 	step.Info("processing payload " + raw)
 	time.Sleep(500 * time.Millisecond)
@@ -113,7 +113,7 @@ func processData(ctx context.Context, step *clui.StepContext) error {
 	return nil
 }
 
-func publishResults(ctx context.Context, step *clui.StepContext) error {
+func publishResults(ctx context.Context, step *pipestep.StepContext) error {
 	processed := processedDataKey.MustFromStep(step)
 	target := targetKey.MustFromStep(step)
 	approved := publishApprovalKey.MustFromStep(step)
@@ -139,9 +139,9 @@ func publishResults(ctx context.Context, step *clui.StepContext) error {
 // buildTargetQuestion shows the escape hatch for prompts the short aliases
 // don't cover: HuhQuestion hands you a raw huh.Form plus a snapshot of the
 // results produced so far.
-func buildTargetQuestion() clui.QuestionSpec {
-	return clui.HuhQuestion("select-target", "Select Target", []clui.TaskKey{targetKey.TaskKey()},
-		func(ctx context.Context, in clui.TaskResult) (*huh.Form, func() (clui.TaskResult, []string, error), error) {
+func buildTargetQuestion() pipestep.QuestionSpec {
+	return pipestep.HuhQuestion("select-target", "Select Target", []pipestep.TaskKey{targetKey.TaskKey()},
+		func(ctx context.Context, in pipestep.TaskResult) (*huh.Form, func() (pipestep.TaskResult, []string, error), error) {
 			var target string
 			form := huh.NewForm(
 				huh.NewGroup(
@@ -154,8 +154,8 @@ func buildTargetQuestion() clui.QuestionSpec {
 						Value(&target),
 				),
 			)
-			collector := func() (clui.TaskResult, []string, error) {
-				result := clui.TaskResult{targetKey.TaskKey(): target}
+			collector := func() (pipestep.TaskResult, []string, error) {
+				result := pipestep.TaskResult{targetKey.TaskKey(): target}
 				lines := []string{
 					fmt.Sprintf("Answer: %s", target),
 				}

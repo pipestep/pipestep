@@ -1,4 +1,4 @@
-package clui
+package pipestep
 
 import (
 	"context"
@@ -44,7 +44,7 @@ func applyOptions(opts []Option) Options {
 // starts both. The returned handle observes the run regardless of mode.
 func startRuntime(ctx context.Context, specs []taskSpec, config Options) (Handle, error) {
 	if len(specs) == 0 {
-		return nil, errors.New("clui: no tasks provided")
+		return nil, errors.New("pipestep: no tasks provided")
 	}
 	if !config.UseTUI {
 		return startConsoleRuntime(ctx, specs, config)
@@ -142,17 +142,17 @@ func validateSpecs(specs []taskSpec) error {
 	for i := range specs {
 		spec := &specs[i]
 		if spec.id == "" {
-			return fmt.Errorf("clui: task title %q missing ID", spec.title)
+			return fmt.Errorf("pipestep: task title %q missing ID", spec.title)
 		}
 		if _, exists := ids[spec.id]; exists {
-			return fmt.Errorf("clui: duplicate task ID %q", spec.id)
+			return fmt.Errorf("pipestep: duplicate task ID %q", spec.id)
 		}
 		if spec.question != nil {
 			if err := validateQuestionSpec(spec.question); err != nil {
 				return err
 			}
 		} else if spec.run == nil {
-			return fmt.Errorf("clui: task %q missing Run function", spec.id)
+			return fmt.Errorf("pipestep: task %q missing Run function", spec.id)
 		}
 		if spec.maxAttempts < 1 {
 			spec.maxAttempts = 1

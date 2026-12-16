@@ -1,4 +1,4 @@
-module github.com/clui/clui
+module github.com/pipestep/pipestep
 
 go 1.26.0
 

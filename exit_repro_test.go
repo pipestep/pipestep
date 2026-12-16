@@ -1,4 +1,4 @@
-package clui
+package pipestep
 
 import (
 	"context"
@@ -19,7 +19,7 @@ import (
 
 const exitTestTimeout = 3 * time.Second
 
-// startExitTestProgram starts a real Bubble Tea program running the clui
+// startExitTestProgram starts a real Bubble Tea program running the pipestep
 // model with piped input, then marks the run finished. The returned writer
 // feeds raw key bytes into the program; the returned channel receives the
 // error from program.Run.

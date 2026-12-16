@@ -1,4 +1,4 @@
-package clui
+package pipestep
 
 import (
 	"fmt"
@@ -94,7 +94,7 @@ func joinTaskKeys(keys []TaskKey) string {
 // producers, self-dependencies, and cycles.
 func validatePlan(specs []taskSpec) error {
 	if len(specs) == 0 {
-		return fmt.Errorf("clui: no steps provided")
+		return fmt.Errorf("pipestep: no steps provided")
 	}
 	if err := validateSpecs(specs); err != nil {
 		return err
@@ -117,7 +117,7 @@ func validatePlan(specs []taskSpec) error {
 		if len(ids) > 1 {
 			sorted := append([]string(nil), ids...)
 			sort.Strings(sorted)
-			return fmt.Errorf("clui: key %q is produced by multiple steps: %s", key, strings.Join(sorted, ", "))
+			return fmt.Errorf("pipestep: key %q is produced by multiple steps: %s", key, strings.Join(sorted, ", "))
 		}
 	}
 
@@ -131,10 +131,10 @@ func validatePlan(specs []taskSpec) error {
 	for _, spec := range specs {
 		for _, key := range spec.consumes {
 			if producedBy[key] == spec.id {
-				return fmt.Errorf("clui: step %q consumes key %q that it produces itself", spec.id, key)
+				return fmt.Errorf("pipestep: step %q consumes key %q that it produces itself", spec.id, key)
 			}
 			if _, ok := producers[key]; !ok {
-				msg := fmt.Sprintf("clui: step %q needs key %q, but no step produces it", spec.id, key)
+				msg := fmt.Sprintf("pipestep: step %q needs key %q, but no step produces it", spec.id, key)
 				if suggestion := didYouMean(string(key), known); suggestion != "" {
 					msg += fmt.Sprintf(" (did you mean %q?)", suggestion)
 				}
@@ -154,7 +154,7 @@ func validatePlan(specs []taskSpec) error {
 		}
 	}
 	if cycle := findCycle(specs, edges); cycle != "" {
-		return fmt.Errorf("clui: dependency cycle detected: %s", cycle)
+		return fmt.Errorf("pipestep: dependency cycle detected: %s", cycle)
 	}
 	return nil
 }

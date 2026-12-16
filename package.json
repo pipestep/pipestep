@@ -1,8 +1,8 @@
 {
-  "name": "clui",
+  "name": "pipestep",
   "version": "local",
   "private": true,
-  "description": "Release tooling for the clui Go module (semantic-release + commitizen). Not a Node package — nothing here is published to npm or imported by Go code. Git tags are the source of truth for versions.",
+  "description": "Release tooling for the pipestep Go module (semantic-release + commitizen). Not a Node package — nothing here is published to npm or imported by Go code. Git tags are the source of truth for versions.",
   "engines": {
     "node": ">=24"
   },
@@ -11,7 +11,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/clui/clui.git"
+    "url": "https://github.com/pipestep/pipestep.git"
   },
   "keywords": [
     "go",

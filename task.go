@@ -1,4 +1,4 @@
-package clui
+package pipestep
 
 import (
 	"fmt"
@@ -24,7 +24,7 @@ type TaskKeyRef interface {
 // Key declares a typed identifier used to shuttle values between steps and
 // questions. Declare keys once, at package level:
 //
-//	var artifactKey = clui.NewKey[[]byte]("build.artifact")
+//	var artifactKey = pipestep.NewKey[[]byte]("build.artifact")
 //
 // …then write with artifactKey.Set(step, value) and read with
 // artifactKey.FromStep(step), artifactKey.From(handle.Results()), or
@@ -37,7 +37,7 @@ type Key[T any] struct {
 func NewKey[T any](name string) Key[T] {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
-		panic("clui: key name cannot be empty")
+		panic("pipestep: key name cannot be empty")
 	}
 	return Key[T]{name: TaskKey(trimmed)}
 }
@@ -72,7 +72,7 @@ func (k Key[T]) FromStep(sc *StepContext) (T, bool) {
 func (k Key[T]) MustFromStep(sc *StepContext) T {
 	val, ok := k.FromStep(sc)
 	if !ok {
-		panic(fmt.Sprintf("clui: missing or invalid type for key %q", k.name))
+		panic(fmt.Sprintf("pipestep: missing or invalid type for key %q", k.name))
 	}
 	return val
 }
@@ -98,7 +98,7 @@ func (k Key[T]) From(results TaskResult) (T, bool) {
 func (k Key[T]) MustFrom(results TaskResult) T {
 	val, ok := k.From(results)
 	if !ok {
-		panic(fmt.Sprintf("clui: missing or invalid type for key %q", k.name))
+		panic(fmt.Sprintf("pipestep: missing or invalid type for key %q", k.name))
 	}
 	return val
 }

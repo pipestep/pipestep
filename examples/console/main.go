@@ -5,33 +5,33 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/clui/clui"
+	"github.com/pipestep/pipestep"
 )
 
 var (
-	consoleFetchKey = clui.NewKey[map[string]any]("console.fetch")
-	consoleWriteKey = clui.NewKey[string]("console.write")
+	consoleFetchKey = pipestep.NewKey[map[string]any]("console.fetch")
+	consoleWriteKey = pipestep.NewKey[string]("console.write")
 )
 
 func main() {
 	ctx := context.Background()
-	err := clui.Run(ctx, func(p *clui.Pipeline) {
+	err := pipestep.Run(ctx, func(p *pipestep.Pipeline) {
 		p.Step("fetch", consoleFetch,
-			clui.StepTitle("Download"),
-			clui.StepProvides(consoleFetchKey),
+			pipestep.StepTitle("Download"),
+			pipestep.StepProvides(consoleFetchKey),
 		)
 		p.Step("write", consoleWrite,
-			clui.StepTitle("Save"),
-			clui.StepNeeds(consoleFetchKey),
-			clui.StepProvides(consoleWriteKey),
+			pipestep.StepTitle("Save"),
+			pipestep.StepNeeds(consoleFetchKey),
+			pipestep.StepProvides(consoleWriteKey),
 		)
-	}, clui.WithTUI(false), clui.WithTitle("Console Mode Demo"))
+	}, pipestep.WithTUI(false), pipestep.WithTitle("Console Mode Demo"))
 	if err != nil {
 		fmt.Println("error:", err)
 	}
 }
 
-func consoleFetch(ctx context.Context, step *clui.StepContext) error {
+func consoleFetch(ctx context.Context, step *pipestep.StepContext) error {
 	step.Info("fetching API data (simulated)")
 	time.Sleep(150 * time.Millisecond)
 	consoleFetchKey.Set(step, map[string]any{"status": "ok"})
@@ -39,7 +39,7 @@ func consoleFetch(ctx context.Context, step *clui.StepContext) error {
 	return nil
 }
 
-func consoleWrite(ctx context.Context, step *clui.StepContext) error {
+func consoleWrite(ctx context.Context, step *pipestep.StepContext) error {
 	payload := consoleFetchKey.MustFromStep(step)
 	step.InfoJSON("Payload", payload)
 	time.Sleep(100 * time.Millisecond)

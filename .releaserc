@@ -32,7 +32,7 @@
     [
       "@semantic-release/github",
       {
-        "releaseBodyTemplate": "<%= nextRelease.notes %>\n\n> Use: `go get github.com/clui/clui@v<%= nextRelease.version %>`"
+        "releaseBodyTemplate": "<%= nextRelease.notes %>\n\n> Use: `go get github.com/pipestep/pipestep@v<%= nextRelease.version %>`"
       }
     ]
   ]

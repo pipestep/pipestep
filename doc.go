@@ -1,4 +1,4 @@
-// Package clui is a small pipeline runner for polished terminal workflows.
+// Package pipestep is a small pipeline runner for polished terminal workflows.
 //
 // A pipeline is a graph of [Step]s wired together with typed [Key]s: each
 // step declares the keys it needs and the keys it provides, and the graph is
@@ -23,24 +23,24 @@
 //
 // Blocking sugar for the common case:
 //
-//	err := clui.Run(ctx, func(p *clui.Pipeline) {
-//		p.Step("process", func(ctx context.Context, step *clui.StepContext) error {
+//	err := pipestep.Run(ctx, func(p *pipestep.Pipeline) {
+//		p.Step("process", func(ctx context.Context, step *pipestep.StepContext) error {
 //			return nil
-//		}, clui.StepTitle("Process input"))
-//	}, clui.WithTitle("My Pipeline"))
+//		}, pipestep.StepTitle("Process input"))
+//	}, pipestep.WithTitle("My Pipeline"))
 //
 // For full control, [Start] validates the graph and returns a [Handle]
 // immediately (observe via Events, cancel, wait, read results). To embed
-// clui, [NewRunner] returns an injectable runner value with your preferred
+// pipestep, [NewRunner] returns an injectable runner value with your preferred
 // defaults, and [Bind] wires a pipeline into a Cobra command.
 //
 // Runnable programs live in the examples directory of this module:
 //
-//	go run github.com/clui/clui/examples/pipeline
-//	go run github.com/clui/clui/examples/console
-//	go run github.com/clui/clui/examples/handle
-//	go run github.com/clui/clui/examples/cobra
+//	go run github.com/pipestep/pipestep/examples/pipeline
+//	go run github.com/pipestep/pipestep/examples/console
+//	go run github.com/pipestep/pipestep/examples/handle
+//	go run github.com/pipestep/pipestep/examples/cobra
 //
 // docs/ARCHITECTURE.md maps the current module structure; docs/DESIGN.md
 // records the target design and the reasoning behind it.
-package clui
+package pipestep

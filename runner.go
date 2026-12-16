@@ -1,4 +1,4 @@
-package clui
+package pipestep
 
 import (
 	"context"
@@ -19,8 +19,8 @@ type defaultRunner struct {
 // NewRunner returns a Runner that applies the given default options before
 // any caller-provided options:
 //
-//	runner := clui.NewRunner(clui.WithTitle("PF Pipeline"))
-//	do.ProvideValue[clui.Runner](container, runner)
+//	runner := pipestep.NewRunner(pipestep.WithTitle("PF Pipeline"))
+//	do.ProvideValue[pipestep.Runner](container, runner)
 func NewRunner(defaults ...Option) Runner {
 	return defaultRunner{defaults: append([]Option(nil), defaults...)}
 }

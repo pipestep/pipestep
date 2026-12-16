@@ -1,4 +1,4 @@
-package clui
+package pipestep
 
 import (
 	"fmt"
@@ -8,7 +8,7 @@ import (
 // [Handle.Wait] returns an errors.Join containing one StepError per failed
 // step, so callers can recover the failing step:
 //
-//	var stepErr *clui.StepError
+//	var stepErr *pipestep.StepError
 //	if errors.As(err, &stepErr) {
 //		log.Printf("step %q failed: %v", stepErr.ID, stepErr.Err)
 //	}

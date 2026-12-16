@@ -1,4 +1,4 @@
-package clui
+package pipestep
 
 // Handle provides access to a running — or finished — pipeline execution.
 // It is returned by [Pipeline.Start] and [Start]; the blocking [Run] helper

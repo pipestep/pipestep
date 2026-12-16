@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Validate Conventional Commits messages — the convention that drives
-# semantic releases via release-please. See docs/RELEASING.md.
+# automated releases via semantic-release. See docs/RELEASING.md.
 #
 # Usage:
 #   bash scripts/check-commits.sh <before-sha> <after-sha>   # every commit in a push range
