@@ -681,32 +681,42 @@ func (m *model) styledReportContent(content string) string {
 	return strings.Join(styled, "\n")
 }
 
-// sizeReportViewport fits the report pane to the current window: full width
-// minus the pane border and padding, spanning the body area.
+// sizeReportViewport fits the report viewport to the rendered text: the full
+// window width (edge to edge — the report renders without pane chrome), and
+// only as tall as the content needs. Long reports are capped at the body
+// area, which is what the scroll and page keys navigate; short reports leave
+// the rest of the frame blank instead of padding with empty lines.
 func (m *model) sizeReportViewport() {
-	inner := m.width - 4 // border + horizontal padding of the report pane
-	if inner < 1 {
-		inner = 1
+	width := m.width
+	if width < 1 {
+		width = 1
 	}
-	m.reportViewport.SetWidth(inner)
-	m.reportViewport.SetHeight(m.bodyHeight())
+	m.reportViewport.SetWidth(width)
+
+	// TotalLineCount accounts for soft wrap at the width just set, so the
+	// viewport never renders blank padding below the report.
+	height := m.reportViewport.TotalLineCount()
+	if body := m.bodyHeight(); height > body {
+		height = body
+	}
+	if height < 1 {
+		height = 1
+	}
+	m.reportViewport.SetHeight(height)
 }
 
 // viewReport renders the final report taking over the frame: header, the
-// report pane, the slim report footer (no progress bar), and the exit prompt.
+// report content, the slim report footer (no progress bar), and the exit
+// prompt. The report renders edge to edge with no pane chrome: the renderer
+// shapes its own layout and pipestep adds none of its own.
 func (m *model) viewReport() tea.View {
 	m.adjustLayout()
-
-	pane := m.opts.Theme.Panes.Viewport.
-		Width(m.reportViewport.Width()).
-		Height(m.reportViewport.Height()).
-		Render(m.reportViewport.View())
 
 	sections := make([]string, 0, 4)
 	if header := m.renderHeader(); header != "" {
 		sections = append(sections, header)
 	}
-	sections = append(sections, pane)
+	sections = append(sections, m.reportViewport.View())
 	if footer := m.renderFooter(); footer != "" {
 		sections = append(sections, footer)
 	}

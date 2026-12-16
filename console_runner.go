@@ -14,6 +14,13 @@ func startConsoleRuntime(ctx context.Context, specs []taskSpec, config Options) 
 	bus := newEventBus()
 	consoleCh := bus.subscribe(256)
 
+	// Grab the writers before the run starts: capture.go swaps os.Stdout
+	// and os.Stderr process-wide while each task runs, so evaluating them
+	// from the event-loop goroutine could hand the loop a task's capture
+	// pipe instead of the real terminal, feeding captured lines back into
+	// the console stream.
+	stdout, stderr := os.Stdout, os.Stderr
+
 	ctrl := newController(ctx, specs, config, nil, bus)
 	go ctrl.Run()
 
@@ -25,7 +32,7 @@ func startConsoleRuntime(ctx context.Context, specs []taskSpec, config Options) 
 	}
 
 	go func() {
-		err := consoleEventLoop(consoleCh, ctrl, os.Stdout, os.Stderr)
+		err := consoleEventLoop(consoleCh, ctrl, stdout, stderr)
 		h.finished <- err
 		close(h.done)
 	}()
