@@ -1,6 +1,6 @@
 # clui Design — Target Architecture
 
-Status: **phases 1–2 complete, phase 3 partial** (see "Status update" below) · Date: 2026-12-15 · Complements `ARCHITECTURE.md` (which describes the current code).
+Status: **phases 1–2 complete, phase 3 partial** (see "Status update" below) · Date: 2026-12-15 · Complements `docs/ARCHITECTURE.md` (which describes the current code).
 
 ## Status update (2026-12-15)
 
