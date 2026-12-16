@@ -99,6 +99,7 @@ func (m *model) tickCmd() tea.Cmd {
 }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	debugLogUpdate(msg)
 	var cmds []tea.Cmd
 	questionHandled := false
 
@@ -125,7 +126,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.height = msg.Height
 		m.adjustLayout()
 		m.ready = true
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
+		// Key releases are deliberately ignored: v2 delivers a release
+		// alongside every press, and actions must fire once per press.
 		if questionHandled {
 			break
 		}
@@ -197,11 +200,13 @@ func (m *model) handleKey(msg tea.KeyMsg) tea.Cmd {
 		if m.controller != nil {
 			m.controller.Cancel()
 		}
+		debugLog("handleKey %q: cancel + quit", msg.String())
 		return tea.Quit
 	case "ctrl+c":
 		if m.controller != nil {
 			m.controller.Cancel()
 		}
+		debugLog("handleKey %q: cancel + quit", msg.String())
 		return tea.Quit
 	case "up", "k":
 		if len(m.tasks) == 0 {
@@ -228,11 +233,12 @@ func (m *model) handleKey(msg tea.KeyMsg) tea.Cmd {
 		m.viewport.GotoTop()
 	case "G":
 		m.viewport.GotoBottom()
-	case "enter":
+	case "enter", "ctrl+j":
 		if m.waitingForExit {
 			if m.controller != nil {
 				m.controller.Cancel()
 			}
+			debugLog("handleKey %q: run finished, quit", msg.String())
 			return tea.Quit
 		}
 		m.pinned = true
