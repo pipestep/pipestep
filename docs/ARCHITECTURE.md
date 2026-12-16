@@ -51,6 +51,7 @@ This document describes the structure, data flow, and integration points for the
 - `startTask` wraps each `taskSpec.run` with captured stdout/stderr (via `capture.go`) and progress reporting. When `taskSpec.timeout` (set via `StepTimeout`) is positive, each attempt gets a fresh `context.WithTimeout`; a deadline expiry fails the step rather than counting as a user cancellation.
 - Failures trigger retries up to `maxAttempts`, logging retry diagnostics. Question steps pause the Bubble Tea program, run interactive prompts, summarize answers, then resume the UI.
 - Task failures are recorded as `*StepError` (`errors.go`) carrying the step's ID and title; the run result is an `errors.Join` of those. `Summary` and `Results` expose mutex-guarded snapshots for external observers (`Handle.State`, `Handle.Results`).
+- When a task fails terminally (retries exhausted), `cancelBlockedDependents` cancels the transitive closure of tasks that consume keys the failed task would have produced — each publishing a diagnostic and a canceled `TaskFinished` — so the run completes instead of hanging on keys nobody will produce. Independent branches are unaffected.
 - When the UI exits first, the controller cancels outstanding tasks and surfaces aggregated errors.
 
 ## Events, Views, and Handles
