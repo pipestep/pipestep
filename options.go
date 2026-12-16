@@ -64,7 +64,10 @@ func WithTheme(theme Theme) Option {
 	return func(o *Options) { o.Theme = theme }
 }
 
-// WithStatusBar registers a footer renderer.
+// WithStatusBar registers a footer renderer. While the final report is on
+// screen (WithReport), the report's own slim footer replaces it: progress
+// and run counts are noise on the finished output — put anything report-
+// specific in the report renderer instead.
 func WithStatusBar(renderer StatusBarRenderer) Option {
 	return func(o *Options) { o.StatusBar = renderer }
 }
@@ -110,9 +113,11 @@ func WithConsoleWriter(writer ConsoleWriter) Option {
 // finishes normally, the renderer is called with a snapshot of the produced
 // results and its output takes over the TUI frame as a full-width, scrollable
 // panel — the UI then waits for the usual exit key, overriding auto-exit so
-// the report can be read. Return an empty (or whitespace-only) string to keep
-// the normal completion flow instead. The report is ignored in console mode
-// (WithTUI(false)).
+// the report can be read. Navigation keys scroll and page through it; b (or
+// h / left arrow) goes back to the task view with the run's final state, and
+// r brings the report back. Return an empty (or whitespace-only) string to
+// keep the normal completion flow instead. The report is ignored in console
+// mode (WithTUI(false)).
 func WithReport(render ReportRenderer) Option {
 	return func(o *Options) {
 		o.Report = render

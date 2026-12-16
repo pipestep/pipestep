@@ -55,9 +55,12 @@ type model struct {
 
 	// reportActive is set when the final report (WithReport) took over the
 	// frame after a successful run; the body then shows the report instead
-	// of the task list and log pane.
-	reportActive   bool
-	reportViewport viewport.Model
+	// of the task list and log pane. reportAvailable records that a non-empty
+	// report was rendered: b leaves it, r brings it back (the content is
+	// immutable once the run is over, and the viewport keeps its offset).
+	reportActive    bool
+	reportAvailable bool
+	reportViewport  viewport.Model
 
 	lastViewportContent string
 	lastViewportTask    string
@@ -304,6 +307,16 @@ func (m *model) handleKey(msg tea.KeyMsg) tea.Cmd {
 		// run's final state (task list, per-step logs, statuses).
 		if m.reportActive {
 			m.reportActive = false
+		}
+	case "r":
+		// Bring the report back after going back to the task view. The
+		// run is over, so the cached content is final; the viewport keeps
+		// its scroll position.
+		if !m.reportActive && m.reportAvailable {
+			m.reportActive = true
+			if m.width > 0 && m.height > 0 {
+				m.sizeReportViewport()
+			}
 		}
 	case "l":
 		if m.reportActive {
@@ -602,7 +615,13 @@ func (m *model) renderExitPrompt() string {
 	if !m.waitingForExit {
 		return ""
 	}
+	// When the run finished with a report on screen that the user went back
+	// from, point at the reopen key: this prompt only shows once the run is
+	// over, which is exactly when r applies.
 	msg := "↩ run finished — press Enter or Ctrl+C to exit"
+	if m.reportAvailable && !m.reportActive {
+		msg = "↩ run finished — press Enter to exit, r to reopen the report"
+	}
 	rendered := lipgloss.NewStyle().Faint(true).Padding(0, 1).Render(msg)
 	if m.width > 0 {
 		return lipgloss.PlaceHorizontal(m.width, lipgloss.Left, rendered)
@@ -622,6 +641,7 @@ func (m *model) activateReport() bool {
 		return false
 	}
 	m.reportActive = true
+	m.reportAvailable = true
 	m.reportViewport.SetContent(m.styledReportContent(content))
 	if m.width > 0 && m.height > 0 {
 		m.sizeReportViewport()

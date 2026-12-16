@@ -209,6 +209,86 @@ func TestReportBackKeyReturnsToTaskView(t *testing.T) {
 	}
 }
 
+// TestReportReopenAfterBack verifies the round trip: b leaves the report,
+// the exit prompt points at r while it is hidden, and r brings the report
+// back at the same scroll position.
+func TestReportReopenAfterBack(t *testing.T) {
+	m := newReportModel(t, func(results TaskResult) string {
+		return longReport(60)
+	}, 2)
+	m.Update(executorFinishedMsg{})
+	if !m.reportActive {
+		t.Fatal("expected the report to take over the frame")
+	}
+
+	// Scroll partway down so the test can verify the position survives.
+	m.Update(tea.KeyPressMsg(tea.Key{Text: "j"}))
+	m.Update(tea.KeyPressMsg(tea.Key{Text: "j"}))
+	offset := m.reportViewport.YOffset()
+	if offset != 2 {
+		t.Fatalf("expected offset 2 after two line scrolls, got %d", offset)
+	}
+
+	m.Update(tea.KeyPressMsg(tea.Key{Text: "b"}))
+	if m.reportActive {
+		t.Fatal("expected b to deactivate the report")
+	}
+	back := m.View().Content
+	if !strings.Contains(back, "r to reopen the report") {
+		t.Fatalf("expected the exit prompt to point at r, got:\n%s", back)
+	}
+
+	m.Update(tea.KeyPressMsg(tea.Key{Text: "r"}))
+	if !m.reportActive {
+		t.Fatal("expected r to reopen the report")
+	}
+	if off := m.reportViewport.YOffset(); off != offset {
+		t.Fatalf("expected the scroll position to survive the round trip, offset %d (was %d)", off, offset)
+	}
+	reopened := m.View().Content
+	if !strings.Contains(reopened, "report line 002") {
+		t.Fatalf("expected the report content back on screen, got:\n%s", reopened)
+	}
+	if strings.Contains(reopened, "r to reopen") {
+		t.Fatal("the reopen hint must only show while the report is hidden")
+	}
+
+	// r while the report is already on screen is a no-op, not a reset.
+	m.Update(tea.KeyPressMsg(tea.Key{Text: "r"}))
+	if !m.reportActive {
+		t.Fatal("expected the report to stay on screen")
+	}
+	if off := m.reportViewport.YOffset(); off != offset {
+		t.Fatalf("expected r on the report to be a no-op, offset %d (was %d)", off, offset)
+	}
+}
+
+// TestReopenKeyNoopWithoutReport pins that r only works when a non-empty
+// report was actually rendered: no renderer, or an empty one, keeps the
+// task view untouched.
+func TestReopenKeyNoopWithoutReport(t *testing.T) {
+	cases := []struct {
+		name   string
+		render ReportRenderer
+	}{
+		{"no renderer", nil},
+		{"empty renderer", func(results TaskResult) string { return "   \n " }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newReportModel(t, tc.render, 1)
+			m.Update(executorFinishedMsg{})
+			m.Update(tea.KeyPressMsg(tea.Key{Text: "r"}))
+			if m.reportActive {
+				t.Fatal("r must not activate a report that was never rendered")
+			}
+			if !strings.Contains(m.View().Content, "Task 0") {
+				t.Fatal("expected the task view to stay on screen")
+			}
+		})
+	}
+}
+
 // TestReportFooterOmitsProgressBar pins item 2 of issue #7: the finished
 // report shows a slim footer (navigation hints) instead of the task view's
 // progress bar and run counts.
