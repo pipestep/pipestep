@@ -1,0 +1,5 @@
+# Store text files with LF normalization inside the repository.
+* text=auto
+
+# Shell scripts run on Linux CI — they must keep LF endings everywhere.
+*.sh text eol=lf

@@ -2,6 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/clui/clui.svg)](https://pkg.go.dev/github.com/clui/clui)
 [![Go Report Card](https://goreportcard.com/badge/github.com/clui/clui)](https://goreportcard.com/report/github.com/clui/clui)
+[![CI](https://github.com/clui/clui/actions/workflows/ci.yml/badge.svg)](https://github.com/clui/clui/actions/workflows/ci.yml)
 
 **A small pipeline runner for polished terminal workflows.** Describe your steps, wire them with typed keys, and `clui` renders live progress (Bubble Tea TUI, with a clean console fallback), interleaves interactive questions, and fails fast on wiring mistakes.
 
@@ -250,6 +251,14 @@ The status bar renderer receives a `RunSummary` (`Completed`, `Failed`, `Running
 - `examples/handle`: plan → start → events → typed results.
 
 Run them with `go run ./examples/<name>`.
+
+---
+
+## Documentation
+
+- Package reference: [pkg.go.dev](https://pkg.go.dev/github.com/clui/clui), generated from `doc.go` and doc comments.
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): module map and data flow of the current code.
+- [docs/DESIGN.md](docs/DESIGN.md): target design, decisions, and rationale.
 
 ---
 

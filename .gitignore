@@ -14,9 +14,13 @@ coverage.*
 bin/
 dist/
 
+# Node tooling (commitizen config lives in package.json; the Go module has no npm dependencies)
+node_modules/
+
 # Workspace directories
 .idea/
 .vscode/
+.claude/
 
 # OS files
 .DS_Store

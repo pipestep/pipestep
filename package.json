@@ -1,0 +1,33 @@
+{
+  "name": "clui",
+  "version": "local",
+  "private": true,
+  "description": "Release tooling for the clui Go module (semantic-release + commitizen). Not a Node package — nothing here is published to npm or imported by Go code. Git tags are the source of truth for versions.",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "commit": "cz"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/clui/clui.git"
+  },
+  "keywords": [
+    "go",
+    "pipeline",
+    "tui",
+    "bubbletea"
+  ],
+  "author": "Divyaraj Vaghela",
+  "devDependencies": {
+    "@semantic-release/github": "^12.0.10",
+    "cz-conventional-changelog": "^3.3.0",
+    "semantic-release": "^25.0.9"
+  },
+  "config": {
+    "commitizen": {
+      "path": "./node_modules/cz-conventional-changelog"
+    }
+  }
+}

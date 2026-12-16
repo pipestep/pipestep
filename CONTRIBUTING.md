@@ -44,8 +44,42 @@ go run ./examples/console
 go run ./examples/cobra
 ```
 
+## Commit conventions
+
+We use [Conventional Commits](https://www.conventionalcommits.org/) — they drive semantic versioning and the generated changelog (full release flow in [docs/RELEASING.md](docs/RELEASING.md)):
+
+```text
+<type>(<optional scope>)!: <description>
+```
+
+- Types: `feat`, `fix`, `perf`, `revert`, `build`, `chore`, `ci`, `docs`, `refactor`, `style`, `test`.
+- `feat` ships as a minor release, `fix` as a patch; a `!` after the type/scope or a `BREAKING CHANGE: …` footer marks a breaking change.
+- CI enforces the convention on pull request titles and every commit pushed to `main` or `dev`.
+
+Examples:
+
+```text
+feat: add per-step timeouts
+fix(controller): drop events after the run loop exits
+docs: document Handle.Events
+feat!: redesign the Key API
+```
+
+### Optional: Commitizen
+
+`cz` walks you through writing a conforming message interactively — type, scope, description, and the `BREAKING CHANGE` footer:
+
+```bash
+npm install            # once, in the repo root (installs the release/commit tooling)
+npm run commit         # or: npx cz
+```
+
+The configuration lives in `package.json` (this is still a Go module — the npm tooling is used only for `cz` and releases; nothing is published to npm). Commitizen is an authoring aid; CI remains the enforcer, so messages stay conventional even without it.
+
 ## Opening a pull request
 
+- Title your PR with a conventional-commit subject (e.g. `feat: …`) — CI checks it, and it feeds the generated release notes.
+- Target `dev` for day-to-day changes; `main` only receives `dev` → `main` release PRs (see [docs/RELEASING.md](docs/RELEASING.md)).
 - Keep pull requests focused. Multiple small PRs are easier to review than a giant one.
 - Describe the problem, the approach you chose, and any alternatives you considered.
 - Include screenshots or GIFs for TUI changes so reviewers can understand the impact quickly.
