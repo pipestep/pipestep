@@ -20,10 +20,18 @@ type controller struct {
 
 	resultStore *resultStore
 
-	events  chan controllerEvent
-	updates chan<- tea.Msg
-	done    chan error
-	groups  map[string]int
+	events chan controllerEvent
+	// stopped is closed when the run loop exits; task goroutines use it to
+	// avoid blocking forever on channels nobody reads anymore.
+	stopped chan struct{}
+	// teaUpdates carries the small number of messages that can only be
+	// expressed in Bubble Tea terms (inline question sessions). It is nil
+	// outside TUI mode.
+	teaUpdates chan<- tea.Msg
+	// bus fans lifecycle events out to views and event taps.
+	bus    *eventBus
+	done   chan error
+	groups map[string]int
 
 	mu           sync.Mutex
 	activeErrors []error
@@ -65,7 +73,7 @@ type (
 	}
 )
 
-func newController(ctx context.Context, specs []TaskSpec, opts Options, updates chan<- tea.Msg) *controller {
+func newController(ctx context.Context, specs []TaskSpec, opts Options, teaUpdates chan<- tea.Msg, bus *eventBus) *controller {
 	cctx, cancel := context.WithCancel(ctx)
 	tasks := make([]*taskWrapper, len(specs))
 	index := make(map[string]*taskWrapper, len(specs))
@@ -85,11 +93,62 @@ func newController(ctx context.Context, specs []TaskSpec, opts Options, updates 
 		taskIndex:   index,
 		resultStore: newResultStore(),
 		events:      make(chan controllerEvent),
-		updates:     updates,
+		stopped:     make(chan struct{}),
+		teaUpdates:  teaUpdates,
+		bus:         bus,
 		done:        make(chan error, 1),
 		groups:      make(map[string]int),
 		startedAt:   time.Now(),
 	}
+}
+
+// deliverEvent hands an event to the run loop, dropping it if the loop has
+// already exited (a cancelled or finished run must never wedge task
+// goroutines on a channel nobody reads anymore).
+func (c *controller) deliverEvent(ev controllerEvent) {
+	select {
+	case c.events <- ev:
+	case <-c.stopped:
+	}
+}
+
+// setTaskStatus updates a task's status. The controller's run loop is the
+// only writer; Summary reads under the same mutex so external observers
+// never race.
+func (c *controller) setTaskStatus(task *taskWrapper, status taskStatus) {
+	c.mu.Lock()
+	task.status = status
+	c.mu.Unlock()
+}
+
+func (c *controller) statusOf(task *taskWrapper) taskStatus {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return task.status
+}
+
+// Results returns a snapshot of everything produced so far.
+func (c *controller) Results() TaskResult {
+	return c.resultStore.Snapshot()
+}
+
+// Summary reports run-level progress for external observers.
+func (c *controller) Summary() RunSummary {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	summary := RunSummary{Total: len(c.tasks)}
+	for _, task := range c.tasks {
+		switch task.status {
+		case taskSuccess:
+			summary.Completed++
+		case taskFailed:
+			summary.Failed++
+		case taskRunning:
+			summary.Running++
+		}
+	}
+	summary.Elapsed = time.Since(c.startedAt)
+	return summary
 }
 
 func (c *controller) attachProgram(p *tea.Program) {
@@ -99,14 +158,18 @@ func (c *controller) attachProgram(p *tea.Program) {
 }
 
 func (c *controller) Run() {
-	defer close(c.updates)
+	// Defers run LIFO: unblock task goroutines first, then publish the
+	// result, then close the event bus.
+	defer c.bus.close()
 	defer c.finish()
+	defer close(c.stopped)
 
+	c.bus.publish(RunStarted{At: c.startedAt})
 	c.maybeStartTasks()
 
 	for {
 		if c.allTasksCompleted() {
-			c.updates <- executorFinishedMsg{}
+			c.bus.publish(RunFinished{})
 			return
 		}
 
@@ -114,7 +177,7 @@ func (c *controller) Run() {
 		case <-c.ctx.Done():
 			c.cancelRunningTasks()
 			c.recordError(c.ctx.Err())
-			c.updates <- executorErroredMsg{Err: c.ctx.Err()}
+			c.bus.publish(RunFinished{Err: c.ctx.Err(), Canceled: true})
 			return
 		case ev := <-c.events:
 			c.handleEvent(ev)
@@ -126,9 +189,9 @@ func (c *controller) Run() {
 func (c *controller) handleEvent(ev controllerEvent) {
 	switch event := ev.(type) {
 	case *taskLogEvent:
-		c.updates <- taskOutputMsg{ID: event.taskID, Line: event.line}
+		c.bus.publish(TaskLog{ID: event.taskID, Line: event.line})
 	case *taskProgressEvent:
-		c.updates <- taskProgressMsg{ID: event.taskID, Percent: event.percent, Note: event.note}
+		c.bus.publish(TaskProgress{ID: event.taskID, Percent: event.percent, Note: event.note})
 	case *taskFinishedEvent:
 		c.onTaskFinished(event)
 	default:
@@ -149,14 +212,15 @@ func (c *controller) onTaskFinished(event *taskFinishedEvent) {
 	task.err = event.err
 
 	if event.canceled {
-		task.status = taskCanceled
-		c.updates <- taskFinishedMsg{
+		c.setTaskStatus(task, taskCanceled)
+		c.bus.publish(TaskFinished{
 			ID:       task.spec.ID,
 			At:       task.finishedAt,
 			Result:   event.result,
 			Err:      event.err,
 			Canceled: true,
-		}
+			Duration: task.finishedAt.Sub(task.startedAt),
+		})
 		return
 	}
 
@@ -167,43 +231,44 @@ func (c *controller) onTaskFinished(event *taskFinishedEvent) {
 
 	if event.err != nil {
 		if task.attempts < maxAttempts {
-			task.status = taskPending
+			c.setTaskStatus(task, taskPending)
 			task.result = nil
 			task.err = nil
 			task.startedAt = time.Time{}
 			task.finishedAt = time.Time{}
-			c.updates <- taskOutputMsg{
+			c.bus.publish(TaskLog{
 				ID:   task.spec.ID,
 				Line: fmt.Sprintf("[retry] attempt %d/%d failed: %v", task.attempts, maxAttempts, event.err),
-			}
-			c.updates <- scheduleDiagnosticsMsg{
-				TaskID:  task.spec.ID,
+			})
+			c.bus.publish(TaskDiagnostic{
+				ID:      task.spec.ID,
 				Message: fmt.Sprintf("retrying attempt %d/%d", task.attempts+1, maxAttempts),
-			}
+			})
 			return
 		}
-		task.status = taskFailed
+		c.setTaskStatus(task, taskFailed)
 		if task.spec.ContinueOnError && len(event.result) > 0 {
 			c.resultStore.Set(event.result)
 		}
-		c.recordError(event.err)
+		c.recordStepError(task.spec.ID, task.spec.Title, event.err)
 	} else {
-		task.status = taskSuccess
+		c.setTaskStatus(task, taskSuccess)
 		c.resultStore.Set(event.result)
 	}
 
-	c.updates <- taskFinishedMsg{
+	c.bus.publish(TaskFinished{
 		ID:       task.spec.ID,
 		At:       task.finishedAt,
 		Result:   event.result,
 		Err:      event.err,
 		Canceled: event.canceled,
-	}
+		Duration: task.finishedAt.Sub(task.startedAt),
+	})
 }
 
 func (c *controller) cancelRunningTasks() {
 	for _, task := range c.tasks {
-		if task.status == taskRunning && task.cancel != nil {
+		if c.statusOf(task) == taskRunning && task.cancel != nil {
 			task.cancel()
 			task.cancel = nil
 		}
@@ -226,26 +291,27 @@ func (c *controller) maybeStartSequential() {
 		return
 	}
 	for _, task := range c.tasks {
-		if task.status == taskSuccess || task.status == taskFailed || task.status == taskCanceled {
+		switch c.statusOf(task) {
+		case taskSuccess, taskFailed, taskCanceled:
 			continue
 		}
 		if !c.resultStore.HasAll(task.spec.Consumes) {
-			if task.status == taskPending {
-				task.status = taskReady
-				c.updates <- scheduleDiagnosticsMsg{
-					TaskID:  task.spec.ID,
+			if c.statusOf(task) == taskPending {
+				c.setTaskStatus(task, taskReady)
+				c.bus.publish(TaskDiagnostic{
+					ID:      task.spec.ID,
 					Message: fmt.Sprintf("waiting for dependencies: %v", task.spec.Consumes),
-				}
+				})
 			}
 			return
 		}
 		if !c.groupAvailable(task) {
-			if task.status == taskPending {
-				task.status = taskReady
-				c.updates <- scheduleDiagnosticsMsg{
-					TaskID:  task.spec.ID,
+			if c.statusOf(task) == taskPending {
+				c.setTaskStatus(task, taskReady)
+				c.bus.publish(TaskDiagnostic{
+					ID:      task.spec.ID,
 					Message: fmt.Sprintf("waiting for group %q", task.spec.Group),
-				}
+				})
 			}
 			return
 		}
@@ -256,26 +322,27 @@ func (c *controller) maybeStartSequential() {
 
 func (c *controller) maybeStartParallel() {
 	for _, task := range c.tasks {
-		if task.status == taskSuccess || task.status == taskFailed || task.status == taskCanceled || task.status == taskRunning {
+		switch c.statusOf(task) {
+		case taskSuccess, taskFailed, taskCanceled, taskRunning:
 			continue
 		}
 		if !c.resultStore.HasAll(task.spec.Consumes) {
-			if task.status == taskPending {
-				task.status = taskReady
-				c.updates <- scheduleDiagnosticsMsg{
-					TaskID:  task.spec.ID,
+			if c.statusOf(task) == taskPending {
+				c.setTaskStatus(task, taskReady)
+				c.bus.publish(TaskDiagnostic{
+					ID:      task.spec.ID,
 					Message: fmt.Sprintf("waiting for dependencies: %v", task.spec.Consumes),
-				}
+				})
 			}
 			continue
 		}
 		if !c.groupAvailable(task) {
-			if task.status == taskPending {
-				task.status = taskReady
-				c.updates <- scheduleDiagnosticsMsg{
-					TaskID:  task.spec.ID,
+			if c.statusOf(task) == taskPending {
+				c.setTaskStatus(task, taskReady)
+				c.bus.publish(TaskDiagnostic{
+					ID:      task.spec.ID,
 					Message: fmt.Sprintf("waiting for group %q", task.spec.Group),
-				}
+				})
 			}
 			continue
 		}
@@ -284,7 +351,7 @@ func (c *controller) maybeStartParallel() {
 }
 
 func (c *controller) startTask(task *taskWrapper) {
-	if task == nil || task.status == taskRunning {
+	if task == nil || c.statusOf(task) == taskRunning {
 		return
 	}
 	if !c.groupAvailable(task) {
@@ -294,8 +361,11 @@ func (c *controller) startTask(task *taskWrapper) {
 	task.attempts++
 
 	taskCtx, cancel := context.WithCancel(c.ctx)
+	if task.spec.Timeout > 0 {
+		taskCtx, cancel = context.WithTimeout(taskCtx, task.spec.Timeout)
+	}
 	task.cancel = cancel
-	task.status = taskRunning
+	c.setTaskStatus(task, taskRunning)
 	task.startedAt = time.Now()
 
 	maxAttempts := task.spec.MaxAttempts
@@ -308,12 +378,13 @@ func (c *controller) startTask(task *taskWrapper) {
 		reason = fmt.Sprintf("retry %d/%d", task.attempts, maxAttempts)
 	}
 
-	c.updates <- taskStartedMsg{
-		ID:     task.spec.ID,
-		At:     task.startedAt,
-		Spec:   task.spec,
-		Reason: reason,
-	}
+	c.bus.publish(TaskStarted{
+		ID:      task.spec.ID,
+		Title:   task.spec.Title,
+		Attempt: task.attempts,
+		At:      task.startedAt,
+		Reason:  reason,
+	})
 
 	go c.launchTask(taskCtx, task)
 }
@@ -327,15 +398,15 @@ func (c *controller) launchTask(ctx context.Context, task *taskWrapper) {
 	ctx = ContextWithWriter(ctx, writer)
 	reporter := &controllerReporter{
 		taskID: task.spec.ID,
-		out:    c.events,
+		ctrl:   c,
 	}
 
 	defer func() {
 		if r := recover(); r != nil {
-			c.events <- &taskFinishedEvent{
+			c.deliverEvent(&taskFinishedEvent{
 				taskID: task.spec.ID,
 				err:    errors.New("panic in task " + task.spec.ID),
-			}
+			})
 		}
 	}()
 
@@ -354,24 +425,28 @@ func (c *controller) launchTask(ctx context.Context, task *taskWrapper) {
 			if line == "" {
 				return
 			}
-			c.events <- &taskLogEvent{taskID: task.spec.ID, line: line}
+			c.deliverEvent(&taskLogEvent{taskID: task.spec.ID, line: line})
 		})
 	}
 
 	select {
 	case <-ctx.Done():
-		c.events <- &taskFinishedEvent{
+		err := ctx.Err()
+		// A per-step timeout is a failure of the step, not a user
+		// cancellation; only a canceled run context counts as canceled.
+		canceled := !errors.Is(err, context.DeadlineExceeded)
+		c.deliverEvent(&taskFinishedEvent{
 			taskID:   task.spec.ID,
 			result:   nil,
-			err:      ctx.Err(),
-			canceled: true,
-		}
+			err:      err,
+			canceled: canceled,
+		})
 	default:
-		c.events <- &taskFinishedEvent{
+		c.deliverEvent(&taskFinishedEvent{
 			taskID: task.spec.ID,
 			result: result,
 			err:    err,
-		}
+		})
 	}
 }
 
@@ -381,17 +456,17 @@ func (c *controller) runQuestion(ctx context.Context, task *taskWrapper) (TaskRe
 		return nil, errors.New("clui: missing question spec")
 	}
 
-	c.events <- &taskProgressEvent{
+	c.deliverEvent(&taskProgressEvent{
 		taskID:  task.spec.ID,
 		percent: 0,
 		note:    "Waiting for user input",
-	}
+	})
 	inline := question.supportsInline() && c.opts.UseTUI
 	if !inline {
-		c.events <- &taskLogEvent{
+		c.deliverEvent(&taskLogEvent{
 			taskID: task.spec.ID,
 			line:   fmt.Sprintf("[question] %s", question.Title),
-		}
+		})
 	}
 
 	result, summary, err := c.executeQuestion(ctx, task, question)
@@ -402,8 +477,8 @@ func (c *controller) runQuestion(ctx context.Context, task *taskWrapper) (TaskRe
 	if len(summary) == 0 {
 		summary = questionSummary(question, result)
 	}
-	if inline {
-		c.updates <- questionFinishedMsg{
+	if inline && c.teaUpdates != nil {
+		c.teaUpdates <- questionFinishedMsg{
 			TaskID:      task.spec.ID,
 			Title:       question.Title,
 			Description: question.Description,
@@ -414,21 +489,21 @@ func (c *controller) runQuestion(ctx context.Context, task *taskWrapper) (TaskRe
 	if len(summary) > 0 && !inline {
 		progressNote = summary[0]
 	}
-	c.events <- &taskProgressEvent{
+	c.deliverEvent(&taskProgressEvent{
 		taskID:  task.spec.ID,
 		percent: 1,
 		note:    progressNote,
-	}
+	})
 	for _, line := range summary {
 		annotated := line
 		trimmed := strings.TrimSpace(line)
 		if trimmed != "" && !strings.HasPrefix(trimmed, "->") {
 			annotated = "-> " + line
 		}
-		c.events <- &taskLogEvent{
+		c.deliverEvent(&taskLogEvent{
 			taskID: task.spec.ID,
 			line:   annotated,
-		}
+		})
 	}
 	return result, nil
 }
@@ -443,18 +518,18 @@ func (c *controller) executeQuestion(ctx context.Context, task *taskWrapper, que
 func (c *controller) runDetachedQuestion(ctx context.Context, task *taskWrapper, question *QuestionSpec) (TaskResult, []string, error) {
 	paused, pauseErr := c.pauseUI()
 	if pauseErr != nil {
-		c.events <- &taskLogEvent{
+		c.deliverEvent(&taskLogEvent{
 			taskID: task.spec.ID,
 			line:   fmt.Sprintf("[clui] unable to pause UI: %v", pauseErr),
-		}
+		})
 	}
 	if paused {
 		defer func() {
 			if err := c.resumeUI(); err != nil {
-				c.events <- &taskLogEvent{
+				c.deliverEvent(&taskLogEvent{
 					taskID: task.spec.ID,
 					line:   fmt.Sprintf("[clui] unable to resume UI: %v", err),
-				}
+				})
 			}
 		}()
 	}
@@ -473,11 +548,13 @@ func (c *controller) runInlineQuestion(ctx context.Context, task *taskWrapper, q
 	}
 
 	session := newInlineQuestionSession(task.spec.ID, question, form, gather)
-	c.updates <- questionStartedMsg{
-		TaskID:      task.spec.ID,
-		Title:       question.Title,
-		Description: question.Description,
-		Session:     session,
+	if c.teaUpdates != nil {
+		c.teaUpdates <- questionStartedMsg{
+			TaskID:      task.spec.ID,
+			Title:       question.Title,
+			Description: question.Description,
+			Session:     session,
+		}
 	}
 
 	res := session.Wait(ctx)
@@ -560,9 +637,23 @@ func (c *controller) recordError(err error) {
 	c.activeErrors = append(c.activeErrors, err)
 }
 
+// recordStepError stores a failed step's error tagged with its identity so
+// Wait can report which step failed.
+func (c *controller) recordStepError(id, title string, err error) {
+	if err == nil {
+		return
+	}
+	if errors.Is(err, context.Canceled) {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.activeErrors = append(c.activeErrors, &StepError{ID: id, Title: title, Err: err})
+}
+
 func (c *controller) hasRunning() bool {
 	for _, task := range c.tasks {
-		if task.status == taskRunning {
+		if c.statusOf(task) == taskRunning {
 			return true
 		}
 	}
@@ -571,7 +662,7 @@ func (c *controller) hasRunning() bool {
 
 func (c *controller) allTasksCompleted() bool {
 	for _, task := range c.tasks {
-		switch task.status {
+		switch c.statusOf(task) {
 		case taskSuccess, taskFailed, taskCanceled:
 			continue
 		default:
@@ -604,9 +695,9 @@ func (c *controller) Cancel() {
 
 type controllerReporter struct {
 	taskID string
-	out    chan<- controllerEvent
+	ctrl   *controller
 }
 
 func (e *controllerReporter) Progress(percent float64, note string) {
-	e.out <- &taskProgressEvent{taskID: e.taskID, percent: percent, note: note}
+	e.ctrl.deliverEvent(&taskProgressEvent{taskID: e.taskID, percent: percent, note: note})
 }

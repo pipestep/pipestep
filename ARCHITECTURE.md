@@ -12,10 +12,11 @@ This document describes the structure, data flow, and integration points for the
 
 ## Runtime Entrypoints
 
-- `RunTasksUI` wires everything together (`runtime.go`). It applies option overrides, validates the `TaskSpec` slice (tasks and question-wrapped items), chooses between TUI and console modes, and spins up the controller plus Bubble Tea program.
+- `Pipeline.Start` / `clui.Start` (`pipeline.go`, `runtime.go`) is the recommended entrypoint: it validates the graph via `Plan`, applies option overrides, wires the controller to a view (TUI or console), and returns a `Handle` immediately.
+- `RunTasksUI` / `RunSteps` / `clui.Run` remain available for the legacy path: they run the older, lighter `validateSpecs` checks (IDs, duplicates, `Run` presence, retry limits) without graph validation.
+- `Pipeline.Plan` (`plan.go`) performs the strict graph checks — duplicate IDs, dangling `Consumes` keys (with did-you-mean suggestions), keys produced by multiple steps, self-dependencies, and cycles — so wiring mistakes fail before any work starts instead of hanging at runtime. `Plan.Render` prints a human-readable preview (dry-run support).
 - To mix questions with tasks manually, wrap each `QuestionSpec` with `QuestionTask` before appending it to the `TaskSpec` slice.
-- Specs are validated for IDs, duplicate detection, presence of `Run` handlers, and minimum retry limits.
-- `runConsole` mirrors the controller loop but streams human-readable events to stdout/stderr when TUI mode is disabled.
+- `startRuntime` picks the view: `startTUIRuntime` (Bubble Tea program + event bridge) or `startConsoleRuntime` (event loop printing to stdout/stderr). Both return the same `Handle` type.
 
 ## Task & Data Model
 
@@ -46,16 +47,26 @@ This document describes the structure, data flow, and integration points for the
 
 ## Controller Orchestration & Scheduling
 
-- The controller (`controller.go`) orchestrates execution, keeping task state machines, dependency groups, event channels, and the shared result store.
-- `Run` loops until all tasks finish or context cancels, reacting to controller events and rescheduling as dependencies resolve.
+- The controller (`controller.go`) orchestrates execution, keeping task state machines, dependency groups, event channels, and the shared result store. It is UI-agnostic: it publishes lifecycle `Event`s to an `eventBus` (`events.go`) instead of talking Bubble Tea directly.
+- `Run` loops until all tasks finish or context cancels, reacting to controller events and rescheduling as dependencies resolve. Deferred cleanup order: unblock task goroutines (`stopped`), publish the aggregated result, then close the event bus.
+- Task goroutines deliver internal events through `deliverEvent`, which drops events once the run loop has exited — cancelling a run never wedges a task goroutine on an unread channel.
 - Sequential and parallel schedulers ensure prerequisites and group constraints are met before launching a task.
-- `startTask` wraps each `TaskSpec.Run` with captured stdout/stderr (via `capture.go`) and progress reporting.
+- `startTask` wraps each `TaskSpec.Run` with captured stdout/stderr (via `capture.go`) and progress reporting. When `TaskSpec.Timeout` (set via `StepTimeout`) is positive, each attempt gets a fresh `context.WithTimeout`; a deadline expiry fails the step rather than counting as a user cancellation.
 - Failures trigger retries up to `MaxAttempts`, logging retry diagnostics. Question tasks pause the Bubble Tea program, run interactive prompts, summarize answers, then resume the UI.
+- Task failures are recorded as `*StepError` (`errors.go`) carrying the step's ID and title; the run result is an `errors.Join` of those. `Summary` and `Results` expose mutex-guarded snapshots for external observers (`Handle.State`, `Handle.Results`).
 - When the UI exits first, the controller cancels outstanding tasks and surfaces aggregated errors.
+
+## Events, Views, and Handles
+
+- The engine publishes domain events (`events.go`): `RunStarted`, `TaskStarted`, `TaskProgress`, `TaskLog`, `TaskDiagnostic`, `TaskFinished`, `RunFinished`.
+- `eventBus` fans events out to buffered subscriber channels without ever blocking the run; slow subscribers have events dropped rather than stalling execution. Subscribers: the TUI bridge, the console loop, and each `Handle.Events()` tap.
+- TUI mode bridges events to the model via `forwardEvents`/`eventToTeaMsg` (`runtime.go`), which translate engine events into the `tea.Msg` values the model already handles — the model never sees engine internals. Inline question sessions remain the one tea-native message path (`teaUpdates` on the controller).
+- Console mode (`console_runner.go`) subscribes to the same bus and prints a compact line per lifecycle event; `runConsole` is a thin wrapper that starts the runtime and waits.
+- `Handle` (`handle.go`) is the public control surface: `Wait`, `Done`, `Cancel`, `Results`, `State`, `Events`. One implementation (`runHandle`) serves both modes.
 
 ## UI Model & Rendering
 
-- The Bubble Tea `model` (`model.go`) mirrors controller state. It subscribes to controller messages and updates task logs, progress bars, and statuses. A one-second `tickMsg` loop keeps spinners (derived from wall-clock time) and the elapsed timer fresh between controller events.
+- The Bubble Tea `model` (`model.go`) mirrors controller state. It consumes the `tea.Msg` stream produced by the event bridge (`forwardEvents`) and updates task logs, progress bars, and statuses. A one-second `tickMsg` loop keeps spinners (derived from wall-clock time) and the elapsed timer fresh between controller events.
 - Keyboard handlers allow quitting, navigation, log scrolling (`g`/`G`), and follow-mode toggling.
 - `View` composes: a header row (title plus status counters and elapsed time), a split-pane body (task list with per-task percentage/duration meta, log viewport, progress panel), a status bar (custom renderer or a built-in overall-progress footer with key hints), and an exit prompt.
 - Log content is styled with `Theme.Log` and only re-set when it changes, so manual scrolling is not disrupted by periodic ticks.
@@ -64,8 +75,8 @@ This document describes the structure, data flow, and integration points for the
 
 ## Console Mode
 
-- Even without TUI, the same controller drives execution. `runConsole` listens on the update channel and prints concise markers for task lifecycle events, including progress percentages and failure reasons.
-- It guarantees the controller shuts down cleanly and propagates aggregated errors.
+- Even without TUI, the same controller and event bus drive execution. `startConsoleRuntime` subscribes a console loop to the bus and prints concise markers for task lifecycle events, including progress percentages and failure reasons; `runConsole` starts it and waits.
+- It guarantees the controller shuts down cleanly and propagates aggregated errors (`*StepError` joined).
 
 ## Prompter Infrastructure
 

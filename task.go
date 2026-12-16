@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // TaskKey identifies a value produced by a task that other tasks may consume.
@@ -76,6 +77,32 @@ func (k Key[T]) Set(step *StepContext, value T) {
 	StepSetKey(step, k, value)
 }
 
+// From retrieves the typed value from a result map, such as the one returned
+// by Handle.Results after a run.
+func (k Key[T]) From(results TaskResult) (T, bool) {
+	val, ok := results[k.name]
+	if !ok {
+		var zero T
+		return zero, false
+	}
+	casted, ok := val.(T)
+	if !ok {
+		var zero T
+		return zero, false
+	}
+	return casted, true
+}
+
+// MustFrom retrieves the typed value from a result map or panics if missing
+// or of the wrong type.
+func (k Key[T]) MustFrom(results TaskResult) T {
+	val, ok := k.From(results)
+	if !ok {
+		panic(fmt.Sprintf("clui: missing or invalid type for key %q", k.name))
+	}
+	return val
+}
+
 // TaskKey implements TaskKeyRef to keep legacy helpers working with typed APIs.
 func (k TaskKey) TaskKey() TaskKey {
 	return k
@@ -104,6 +131,9 @@ type TaskSpec struct {
 	MaxAttempts int
 	// ContinueOnError keeps scheduling downstream steps even when the task errors.
 	ContinueOnError bool
+	// Timeout cancels the task when it runs longer than the duration.
+	// Zero (the default) means no limit. Each retry attempt gets a fresh timeout.
+	Timeout time.Duration
 
 	Run      TaskRunner
 	question *QuestionSpec

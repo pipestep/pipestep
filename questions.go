@@ -156,6 +156,12 @@ func ConfirmQuestionKey(id, title string, key Key[bool], prompt string, defaultV
 	return ConfirmQuestion(id, title, key.TaskKey(), prompt, defaultValue, opts...)
 }
 
+// Confirm is the short, typed-first alias for ConfirmQuestion, intended for
+// the happy path: p.Ask(clui.Confirm("approve", "Approval", key, "Ship it?", true)).
+func Confirm(id, title string, key Key[bool], prompt string, defaultValue bool, opts ...ConfirmOption) QuestionSpec {
+	return ConfirmQuestion(id, title, key.TaskKey(), prompt, defaultValue, opts...)
+}
+
 // InputOption customizes the underlying huh.Input field.
 type InputOption func(*huh.Input)
 
@@ -225,4 +231,66 @@ func TextQuestion(id, title string, key TaskKey, prompt string, defaultValue str
 // TextQuestionKey is a typed variant of TextQuestion for string keys.
 func TextQuestionKey(id, title string, key Key[string], prompt string, defaultValue string, opts ...InputOption) QuestionSpec {
 	return TextQuestion(id, title, key.TaskKey(), prompt, defaultValue, opts...)
+}
+
+// Text is the short, typed-first alias for TextQuestion, intended for the
+// happy path: p.Ask(clui.Text("name", "Name", key, "Your name?", "")).
+func Text(id, title string, key Key[string], prompt string, defaultValue string, opts ...InputOption) QuestionSpec {
+	return TextQuestion(id, title, key.TaskKey(), prompt, defaultValue, opts...)
+}
+
+// SelectOption customizes the underlying huh.Select field.
+type SelectOption func(*huh.Select[string])
+
+// SelectDescription adds helper copy beneath the prompt.
+func SelectDescription(description string) SelectOption {
+	return func(s *huh.Select[string]) {
+		s.Description(description)
+	}
+}
+
+// SelectValidate registers a validation function for the answer.
+func SelectValidate(validate func(string) error) SelectOption {
+	return func(s *huh.Select[string]) {
+		s.Validate(validate)
+	}
+}
+
+// SelectQuestion creates a single-choice prompt from a list of options and
+// stores the chosen value under key. Each option is both its label and value:
+//
+//	p.Ask(clui.SelectQuestion("target", "Target", targetKey,
+//		"Where should we publish?", []string{"staging", "production"}))
+func SelectQuestion(id, title string, key Key[string], prompt string, options []string, opts ...SelectOption) QuestionSpec {
+	return HuhQuestion(id, title, []TaskKey{key.TaskKey()}, func(ctx context.Context, in TaskInputs) (*huh.Form, func() (TaskResult, []string, error), error) {
+		if len(options) == 0 {
+			return nil, nil, fmt.Errorf("clui: select question %q requires at least one option", id)
+		}
+		var answer string
+		huhOptions := make([]huh.Option[string], 0, len(options))
+		for _, option := range options {
+			huhOptions = append(huhOptions, huh.NewOption(option, option))
+		}
+		field := huh.NewSelect[string]().
+			Title(prompt).
+			Options(huhOptions...).
+			Value(&answer)
+		for _, opt := range opts {
+			if opt != nil {
+				opt(field)
+			}
+		}
+		form := huh.NewForm(huh.NewGroup(field))
+		collector := func() (TaskResult, []string, error) {
+			display := answer
+			if strings.TrimSpace(display) == "" {
+				display = "(none)"
+			}
+			result := BuildResult(func(builder *ResultBuilder) {
+				builder.With(key, answer)
+			})
+			return result, []string{fmt.Sprintf("%s: %s", prompt, display)}, nil
+		}
+		return form, collector, nil
+	})
 }

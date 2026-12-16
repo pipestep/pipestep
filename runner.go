@@ -27,6 +27,22 @@ func init() {
 	runnerMu.Unlock()
 }
 
+// NewRunner returns a Runner that applies the given default options before
+// any caller-provided options. Unlike SetRunner, this is a value you own:
+// safe to inject into dependency containers (samber/do, wire, ...) and to
+// share across concurrent tests without global state.
+//
+//	runner := clui.NewRunner(clui.WithTitle("PF Pipeline"))
+//	do.ProvideValue[clui.Runner](container, runner)
+func NewRunner(defaults ...Option) Runner {
+	return runnerFunc(func(ctx context.Context, specs []TaskSpec, opts ...Option) error {
+		combined := make([]Option, 0, len(defaults)+len(opts))
+		combined = append(combined, defaults...)
+		combined = append(combined, opts...)
+		return RunTasksUI(ctx, specs, combined...)
+	})
+}
+
 // SetRunner swaps the global runner used by AttachToCommand. Returns a restore func.
 func SetRunner(r Runner) func() {
 	if r == nil {

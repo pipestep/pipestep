@@ -16,8 +16,11 @@ Go library (`github.com/clui/clui`) that wraps task pipelines in a Bubble Tea TU
 - Global mutable state: `SetRunner` and `SetDefaultPrompter` mutate process globals. `SetRunner` returns a restore function — call it after tests. Cobra helpers (`cobra.go`) consult the global runner, so tests can inject a fake runner instead of spinning up the UI.
 - `StepRetries(n)` means **n total attempts** (min 1), not n extra retries; `validateSpecs` normalizes `MaxAttempts < 1` to 1.
 - Steps share data through a result store keyed by `TaskKey`; a downstream step only starts once every key in its `Consumes` list is present. Prefer typed keys (`NewKey[T]`, `key.Set`, `key.MustFromStep`) over raw string keys.
-- Tests only exercise console mode (`WithTUI(false)`); TUI behavior is not covered by tests — verify manually with the examples.
-- This working copy is not a git repository; git commands will not work here.
+- Tests only exercise console mode (`WithTUI(false)`); TUI behavior is not covered by tests — verify manually with the examples. `go test -race` needs a C compiler (gcc), which is not installed in this environment.
+- This working copy IS a git repository. Baseline: tag `baseline-pre-rewrite` (pre-refactor snapshot; a plain copy also exists at `X:\git\clui-backup-20261215`). Target design lives in `DESIGN.md`.
+- Two validation regimes: the new `Pipeline.Start`/`Plan` path validates the graph strictly (dangling keys, cycles, duplicate producers — fail fast); the legacy path (`Run`/`RunSteps`/`RunTasksUI`) keeps the old light `validateSpecs` only. Do not add graph validation to the legacy path — existing callers rely on its behavior.
+- The engine publishes domain `Event`s over an `eventBus`; the TUI consumes them through the `forwardEvents` bridge that translates to `tea.Msg` values. Keep `model.go`'s message vocabulary (`taskStartedMsg`, ...) stable — `model_v2_smoke_test.go` drives it directly.
+- `Handle.Events()` is a best-effort tap: subscribers that fall behind have events dropped by design. Never block the run loop on a subscriber.
 
 ## Conventions
 

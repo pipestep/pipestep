@@ -3,59 +3,77 @@ package clui
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
-
-	tea "charm.land/bubbletea/v2"
 )
 
+// runConsole drives a run without the Bubble Tea UI, streaming lifecycle
+// events to stdout/stderr. It is the engine behind WithTUI(false).
 func runConsole(ctx context.Context, specs []TaskSpec, opts Options) error {
-	stdout := os.Stdout
-	stderr := os.Stderr
-
-	updateCh := make(chan tea.Msg)
-	ctrl := newController(ctx, specs, opts, updateCh)
-
-	go ctrl.Run()
-
-	var lastMsg tea.Msg
-	for msg := range updateCh {
-		switch m := msg.(type) {
-		case taskStartedMsg:
-			_, _ = fmt.Fprintf(stdout, "-> %s started\n", labelForTask(m.Spec))
-		case taskOutputMsg:
-			_, _ = fmt.Fprintf(stdout, "[%s] %s\n", m.ID, m.Line)
-		case taskProgressMsg:
-			if m.Note != "" {
-				_, _ = fmt.Fprintf(stdout, ".. %s progress: %.0f%% - %s\n", m.ID, m.Percent*100, m.Note)
-			} else {
-				_, _ = fmt.Fprintf(stdout, ".. %s progress: %.0f%%\n", m.ID, m.Percent*100)
-			}
-		case taskFinishedMsg:
-			state := "done"
-			if m.Canceled {
-				state = "canceled"
-			} else if m.Err != nil {
-				state = fmt.Sprintf("failed: %v", m.Err)
-			}
-			_, _ = fmt.Fprintf(stdout, "=> %s %s\n", m.ID, state)
-		case executorErroredMsg:
-			if m.Err != nil {
-				_, _ = fmt.Fprintf(stderr, "executor error: %v\n", m.Err)
-			}
-		}
-		lastMsg = msg
+	h, err := startConsoleRuntime(ctx, specs, opts)
+	if err != nil {
+		return err
 	}
-
-	if _, ok := lastMsg.(executorFinishedMsg); ok {
-		_, _ = fmt.Fprintln(stdout)
-	}
-
-	return ctrl.Result()
+	return h.Wait()
 }
 
-func labelForTask(spec TaskSpec) string {
-	if spec.Title != "" {
-		return spec.Title
+// startConsoleRuntime wires the engine to the console view and starts both.
+func startConsoleRuntime(ctx context.Context, specs []TaskSpec, config Options) (*runHandle, error) {
+	bus := newEventBus()
+	consoleCh := bus.subscribe(256)
+
+	ctrl := newController(ctx, specs, config, nil, bus)
+	go ctrl.Run()
+
+	h := &runHandle{
+		ctrl:     ctrl,
+		events:   bus.subscribe(256),
+		done:     make(chan struct{}),
+		finished: make(chan error, 1),
 	}
-	return spec.ID
+
+	go func() {
+		err := consoleEventLoop(consoleCh, ctrl, os.Stdout, os.Stderr)
+		h.finished <- err
+		close(h.done)
+	}()
+	return h, nil
+}
+
+// consoleEventLoop prints engine events in a compact, human-friendly format
+// until the run finishes, then returns the run error.
+func consoleEventLoop(events <-chan Event, ctrl *controller, stdout, stderr io.Writer) error {
+	for ev := range events {
+		switch e := ev.(type) {
+		case TaskStarted:
+			label := e.Title
+			if label == "" {
+				label = e.ID
+			}
+			_, _ = fmt.Fprintf(stdout, "-> %s started\n", label)
+		case TaskLog:
+			_, _ = fmt.Fprintf(stdout, "[%s] %s\n", e.ID, e.Line)
+		case TaskProgress:
+			if e.Note != "" {
+				_, _ = fmt.Fprintf(stdout, ".. %s progress: %.0f%% - %s\n", e.ID, e.Percent*100, e.Note)
+			} else {
+				_, _ = fmt.Fprintf(stdout, ".. %s progress: %.0f%%\n", e.ID, e.Percent*100)
+			}
+		case TaskFinished:
+			state := "done"
+			if e.Canceled {
+				state = "canceled"
+			} else if e.Err != nil {
+				state = fmt.Sprintf("failed: %v", e.Err)
+			}
+			_, _ = fmt.Fprintf(stdout, "=> %s %s\n", e.ID, state)
+		case RunFinished:
+			if e.Canceled && e.Err != nil {
+				_, _ = fmt.Fprintf(stderr, "executor error: %v\n", e.Err)
+			} else {
+				_, _ = fmt.Fprintln(stdout)
+			}
+		}
+	}
+	return ctrl.Result()
 }

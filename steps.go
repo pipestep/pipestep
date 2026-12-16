@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // StepFunc describes the signature for simplified steps used by RunSteps.
@@ -21,6 +22,7 @@ type Step struct {
 	Group           string
 	MaxAttempts     int
 	ContinueOnError bool
+	Timeout         time.Duration
 
 	question *QuestionSpec
 }
@@ -126,6 +128,16 @@ func StepContinueOnError() StepOption {
 	return func(step *Step) {
 		if step != nil {
 			step.ContinueOnError = true
+		}
+	}
+}
+
+// StepTimeout cancels the step when a single attempt runs longer than d.
+// Zero or negative values are ignored (no limit). Each retry gets a fresh timeout.
+func StepTimeout(d time.Duration) StepOption {
+	return func(step *Step) {
+		if step != nil && d > 0 {
+			step.Timeout = d
 		}
 	}
 }
@@ -388,6 +400,7 @@ func (s Step) toTaskSpec() (TaskSpec, error) {
 		Group:           s.Group,
 		MaxAttempts:     normalizeAttempts(s.MaxAttempts),
 		ContinueOnError: s.ContinueOnError,
+		Timeout:         s.Timeout,
 		Run: func(ctx context.Context, input TaskInputs, reporter TaskReporter) (TaskResult, error) {
 			stepCtx := newStepContext(ctx, input, reporter)
 			if err := s.Run(ctx, stepCtx); err != nil {

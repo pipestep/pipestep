@@ -77,6 +77,49 @@ func main() {
 
 Run the program to see the UI. The same builder works for console-only runs—add `clui.WithTUI(false)` to fall back to streaming stdout.
 
+### Plans, handles, and results
+
+The most ergonomic way to run a pipeline is `Start`: it **validates the graph before anything runs** (typos in keys, cycles, duplicate IDs fail fast with a readable error instead of hanging), and it returns a `Handle` you can use to observe, cancel, and — importantly — **read the results** of the run:
+
+```go
+pipeline := clui.NewPipeline()
+pipeline.Step("fetch", fetch, clui.StepProvidesKeys(rawKey))
+pipeline.Step("process", process, clui.StepNeedsKeys(rawKey), clui.StepProvidesKeys(processedKey))
+
+// Optional: inspect (or print for --dry-run style output) before executing.
+plan, err := pipeline.Plan()
+fmt.Print(plan.Render())
+
+handle, err := pipeline.Start(ctx, clui.WithTitle("My Pipeline"))
+if err != nil {
+	return err // validation failed; nothing ran
+}
+
+// Observability is optional: Events() is a best-effort tap that closes
+// when the run ends.
+go func() {
+	for ev := range handle.Events() {
+		// e.g. feed telemetry, logs, or a custom progress reporter
+		_ = ev
+	}
+}()
+
+err = handle.Wait() // nil on success; otherwise one *StepError per failed step
+var stepErr *clui.StepError
+if errors.As(err, &stepErr) {
+	log.Printf("step %q failed: %v", stepErr.ID, stepErr.Err)
+}
+
+// Results escape the run: read typed values afterwards.
+processed, ok := processedKey.From(handle.Results())
+```
+
+Other handle capabilities: `handle.Cancel()` to stop the run, `handle.State()` for a live `RunSummary`, and per-step timeouts via `clui.StepTimeout(d)`. Questions get short typed aliases too: `pipeline.Ask(clui.Confirm("approve", "Approval", approvedKey, "Ship it?", true))` (also `clui.Text`, `clui.SelectQuestion`).
+
+Prefer injectable runners? `clui.NewRunner(defaultOpts...)` returns a `Runner` value you own — no global state, safe for dependency containers and parallel tests. The blocking `clui.Run` helper remains as `Start` + `Wait` sugar.
+
+See `go run ./examples/handle` for a complete runnable version.
+
 ### Step essentials
 
 - Declare strongly typed keys with `clui.NewKey[T]("store.token")` and wire dependencies via `clui.StepNeedsKeys(...)` / `clui.StepProvidesKeys(...)`.
@@ -89,11 +132,14 @@ Prefer the pipeline helpers (`clui.Run`, `clui.Pipeline.Step`, `clui.Sequence`) 
 
 ### Pipeline helpers
 
-- `clui.Run(ctx, build, opts...)` — mutate the provided `*clui.Pipeline` and execute it immediately.
-- `clui.NewPipeline(steps...)` / `clui.Sequence(steps...)` — assemble a pipeline ahead of time and call `Run` later.
-- `(*clui.Pipeline).Step(id, run, opts...)` — append a step using the option helpers (`clui.StepTitle`, `clui.StepNeeds`, `clui.StepProvides`, etc.).
-- `(*clui.Pipeline).Question(spec)` — interleave interactive prompts alongside automated work.
+- `clui.Start(ctx, build, opts...)` / `(*clui.Pipeline).Start(ctx, opts...)` — validate the graph, then execute immediately, returning a `Handle` (wait, cancel, results, events). The recommended entry point.
+- `clui.Run(ctx, build, opts...)` — blocking sugar: `Start` + `Wait`.
+- `(*clui.Pipeline).Plan()` — validate the graph and get a `*Plan`; `plan.Render()` prints a human-readable preview (handy for `--dry-run`).
+- `clui.NewPipeline(steps...)` / `clui.Sequence(steps...)` — assemble a pipeline ahead of time and call `Start`/`Run` later.
+- `(*clui.Pipeline).Step(id, run, opts...)` — append a step using the option helpers (`clui.StepTitle`, `clui.StepNeeds`, `clui.StepProvides`, `clui.StepTimeout`, etc.).
+- `(*clui.Pipeline).Ask(spec)` / `(*clui.Pipeline).Question(spec)` — interleave interactive prompts alongside automated work; `clui.Confirm`, `clui.Text`, and `clui.SelectQuestion` build the common ones with typed keys.
 - `clui.NewStep(id, run, opts...)` — construct reusable step definitions.
+- `clui.NewRunner(defaultOpts...)` — an injectable `Runner` value with your preferred defaults (no global state).
 
 The sections below document every exported piece you can use to build richer experiences.
 

@@ -31,6 +31,18 @@ func (s *resultStore) Set(result TaskResult) {
 	}
 }
 
+// Snapshot returns a copy of every value produced so far. The result is safe
+// to read while execution continues.
+func (s *resultStore) Snapshot() TaskResult {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make(TaskResult, len(s.values))
+	for k, v := range s.values {
+		out[k] = v
+	}
+	return out
+}
+
 func (s *resultStore) HasAll(keys []TaskKey) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

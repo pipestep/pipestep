@@ -1,6 +1,9 @@
 package clui
 
-import "context"
+import (
+	"context"
+	"fmt"
+)
 
 // Pipeline offers a fluent API for assembling sequential steps and questions.
 type Pipeline struct {
@@ -70,6 +73,50 @@ func (p *Pipeline) Question(spec QuestionSpec) *Pipeline {
 		return p
 	}
 	return p.Add(StepQuestion(spec))
+}
+
+// Ask appends an interactive question to the pipeline. It is a shorter alias
+// for Question that reads well on the happy path:
+//
+//	p.Ask(clui.Confirm("approve", "Approval", approvalKey, "Ship it?", true))
+func (p *Pipeline) Ask(spec QuestionSpec) *Pipeline {
+	return p.Question(spec)
+}
+
+// Plan validates the pipeline and returns an executable plan. Wiring mistakes
+// — duplicate IDs, dangling dependencies, ambiguous producers, cycles — are
+// reported here, before any work starts, instead of hanging at runtime.
+// Use [Plan.Render] for a human-readable preview (handy for --dry-run).
+func (p *Pipeline) Plan() (*Plan, error) {
+	if p == nil {
+		return nil, fmt.Errorf("clui: nil pipeline")
+	}
+	specs, err := stepsToSpecs(p.steps)
+	if err != nil {
+		return nil, err
+	}
+	if err := validatePlan(specs); err != nil {
+		return nil, err
+	}
+	return &Plan{specs: specs}, nil
+}
+
+// Start validates the pipeline (see [Pipeline.Plan]) and begins execution,
+// returning immediately with a [Handle] for waiting, cancelling, observing
+// events, and reading results:
+//
+//	h, err := p.Start(ctx, clui.WithTitle("Release"))
+//	if err != nil {
+//		return err // validation failed; nothing ran
+//	}
+//	err = h.Wait()
+//	artifact, ok := artifactKey.From(h.Results())
+func (p *Pipeline) Start(ctx context.Context, opts ...Option) (Handle, error) {
+	plan, err := p.Plan()
+	if err != nil {
+		return nil, err
+	}
+	return startRuntime(ctx, plan.Specs(), applyOptions(opts))
 }
 
 // Run executes the pipeline using the underlying RunSteps helper.
