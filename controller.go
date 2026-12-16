@@ -255,6 +255,84 @@ func (c *controller) onTaskFinished(event *taskFinishedEvent) {
 		Err:      event.err,
 		Canceled: event.canceled,
 	})
+
+	if event.err != nil {
+		// Retries are exhausted at this point, so the task failed
+		// terminally: dependents that consume its outputs can never start.
+		// Cancel them instead of hanging the run on keys nobody will
+		// produce.
+		c.cancelBlockedDependents(task)
+	}
+}
+
+// cancelBlockedDependents walks the dependency graph from a terminally failed
+// task and cancels every task that can never start: one that consumes a key
+// the failed task would have produced, or one produced by a task canceled for
+// the same reason. Cancellation is transitive down the chain, while
+// independent branches keep running so parallelism is preserved. Plan
+// validation guarantees each key has a single producer, so a terminally failed
+// producer can never yield its keys — except for partial results stored via
+// continueOnError, which already sit in the result store and do not block.
+func (c *controller) cancelBlockedDependents(failed *taskWrapper) {
+	queue := []*taskWrapper{failed}
+	for len(queue) > 0 {
+		producer := queue[0]
+		queue = queue[1:]
+		for _, task := range c.tasks {
+			if isTerminalStatus(c.statusOf(task)) {
+				continue
+			}
+			if !consumesMissingFrom(producer, task, c.resultStore) {
+				continue
+			}
+			c.setTaskStatus(task, taskCanceled)
+			task.finishedAt = time.Now()
+			c.bus.publish(TaskDiagnostic{
+				ID:      task.spec.id,
+				Message: fmt.Sprintf("skipped: dependency %q failed", producer.spec.id),
+			})
+			c.bus.publish(TaskFinished{
+				ID:       task.spec.id,
+				At:       task.finishedAt,
+				Canceled: true,
+			})
+			queue = append(queue, task)
+		}
+	}
+}
+
+// consumesMissingFrom reports whether task consumes a key produced by
+// producer that the result store does not hold. Such a key can never appear:
+// the plan gives each key a single producer, and that producer has reached a
+// terminal state without storing it.
+func consumesMissingFrom(producer, task *taskWrapper, store *resultStore) bool {
+	for _, key := range task.spec.consumes {
+		if !hasTaskKey(producer.spec.produces, key) {
+			continue
+		}
+		if !store.HasAll([]TaskKey{key}) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasTaskKey(keys []TaskKey, key TaskKey) bool {
+	for _, k := range keys {
+		if k == key {
+			return true
+		}
+	}
+	return false
+}
+
+func isTerminalStatus(status taskStatus) bool {
+	switch status {
+	case taskSuccess, taskFailed, taskCanceled:
+		return true
+	default:
+		return false
+	}
 }
 
 func (c *controller) cancelRunningTasks() {
