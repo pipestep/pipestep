@@ -120,6 +120,202 @@ func TestReportScrollKeys(t *testing.T) {
 	}
 }
 
+// TestReportPageKeys verifies page-level navigation (space / PgDn / PgUp)
+// moves the report viewport a page at a time while the report is on screen.
+func TestReportPageKeys(t *testing.T) {
+	m := newReportModel(t, func(results TaskResult) string {
+		return longReport(120)
+	}, 1)
+	m.Update(executorFinishedMsg{})
+	if !m.reportActive {
+		t.Fatal("expected the report to take over the frame")
+	}
+
+	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeySpace}))
+	off := m.reportViewport.YOffset()
+	if off == 0 {
+		t.Fatal("expected space to page down the report")
+	}
+
+	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyPgDown}))
+	off2 := m.reportViewport.YOffset()
+	if off2 <= off {
+		t.Fatalf("expected PgDn to page further down, offset %d (was %d)", off2, off)
+	}
+
+	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyPgUp}))
+	if off3 := m.reportViewport.YOffset(); off3 >= off2 {
+		t.Fatalf("expected PgUp to page back up, offset %d (was %d)", off3, off2)
+	}
+
+	// Page keys must not move the task selection.
+	if m.selected != 0 {
+		t.Fatalf("report page keys must not move the task selection, selected=%d", m.selected)
+	}
+}
+
+// TestReportBackKeyReturnsToTaskView verifies the back key (b / h / left)
+// deactivates the report and restores the task view with the run's final
+// state, while the exit keys keep exiting.
+func TestReportBackKeyReturnsToTaskView(t *testing.T) {
+	m := newReportModel(t, func(results TaskResult) string {
+		return "FINAL REPORT"
+	}, 2)
+	m.Update(taskStartedMsg{ID: "task-0", At: time.Now()})
+	m.Update(taskFinishedMsg{ID: "task-0", At: time.Now()})
+	m.Update(executorFinishedMsg{})
+	if !m.reportActive {
+		t.Fatal("expected the report to take over the frame")
+	}
+
+	m.Update(tea.KeyPressMsg(tea.Key{Text: "b"}))
+	if m.reportActive {
+		t.Fatal("expected b to deactivate the report")
+	}
+	if !m.waitingForExit {
+		t.Fatal("expected the UI to still wait for the exit key after going back")
+	}
+
+	view := m.View().Content
+	if !strings.Contains(view, "Task 0") || !strings.Contains(view, "Task 1") {
+		t.Fatalf("expected the task view to be back, got:\n%s", view)
+	}
+	if strings.Contains(view, "FINAL REPORT") {
+		t.Fatalf("expected the report to be gone after going back, got:\n%s", view)
+	}
+
+	// Enter must still quit from the task view once the run is finished.
+	_, cmd := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
+	if cmd == nil {
+		t.Fatal("expected a command from Enter after going back")
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Fatalf("expected Enter to quit after going back, got %T", cmd())
+	}
+
+	// h / left are equivalent back keys.
+	m2 := newReportModel(t, func(results TaskResult) string { return "R" }, 1)
+	m2.Update(executorFinishedMsg{})
+	m2.Update(tea.KeyPressMsg(tea.Key{Text: "h"}))
+	if m2.reportActive {
+		t.Fatal("expected h to deactivate the report")
+	}
+	m2.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyLeft}))
+	// Pressing the back key again in the task view must be a no-op, not quit.
+	m3 := newReportModel(t, func(results TaskResult) string { return "R" }, 1)
+	m3.Update(tea.KeyPressMsg(tea.Key{Text: "b"}))
+	if m3.reportActive {
+		t.Fatal("b must not activate the report")
+	}
+}
+
+// TestReportReopenAfterBack verifies the round trip: b leaves the report,
+// the exit prompt points at r while it is hidden, and r brings the report
+// back at the same scroll position.
+func TestReportReopenAfterBack(t *testing.T) {
+	m := newReportModel(t, func(results TaskResult) string {
+		return longReport(60)
+	}, 2)
+	m.Update(executorFinishedMsg{})
+	if !m.reportActive {
+		t.Fatal("expected the report to take over the frame")
+	}
+
+	// Scroll partway down so the test can verify the position survives.
+	m.Update(tea.KeyPressMsg(tea.Key{Text: "j"}))
+	m.Update(tea.KeyPressMsg(tea.Key{Text: "j"}))
+	offset := m.reportViewport.YOffset()
+	if offset != 2 {
+		t.Fatalf("expected offset 2 after two line scrolls, got %d", offset)
+	}
+
+	m.Update(tea.KeyPressMsg(tea.Key{Text: "b"}))
+	if m.reportActive {
+		t.Fatal("expected b to deactivate the report")
+	}
+	back := m.View().Content
+	if !strings.Contains(back, "r to reopen the report") {
+		t.Fatalf("expected the exit prompt to point at r, got:\n%s", back)
+	}
+
+	m.Update(tea.KeyPressMsg(tea.Key{Text: "r"}))
+	if !m.reportActive {
+		t.Fatal("expected r to reopen the report")
+	}
+	if off := m.reportViewport.YOffset(); off != offset {
+		t.Fatalf("expected the scroll position to survive the round trip, offset %d (was %d)", off, offset)
+	}
+	reopened := m.View().Content
+	if !strings.Contains(reopened, "report line 002") {
+		t.Fatalf("expected the report content back on screen, got:\n%s", reopened)
+	}
+	if strings.Contains(reopened, "r to reopen") {
+		t.Fatal("the reopen hint must only show while the report is hidden")
+	}
+
+	// r while the report is already on screen is a no-op, not a reset.
+	m.Update(tea.KeyPressMsg(tea.Key{Text: "r"}))
+	if !m.reportActive {
+		t.Fatal("expected the report to stay on screen")
+	}
+	if off := m.reportViewport.YOffset(); off != offset {
+		t.Fatalf("expected r on the report to be a no-op, offset %d (was %d)", off, offset)
+	}
+}
+
+// TestReopenKeyNoopWithoutReport pins that r only works when a non-empty
+// report was actually rendered: no renderer, or an empty one, keeps the
+// task view untouched.
+func TestReopenKeyNoopWithoutReport(t *testing.T) {
+	cases := []struct {
+		name   string
+		render ReportRenderer
+	}{
+		{"no renderer", nil},
+		{"empty renderer", func(results TaskResult) string { return "   \n " }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newReportModel(t, tc.render, 1)
+			m.Update(executorFinishedMsg{})
+			m.Update(tea.KeyPressMsg(tea.Key{Text: "r"}))
+			if m.reportActive {
+				t.Fatal("r must not activate a report that was never rendered")
+			}
+			if !strings.Contains(m.View().Content, "Task 0") {
+				t.Fatal("expected the task view to stay on screen")
+			}
+		})
+	}
+}
+
+// TestReportFooterOmitsProgressBar pins item 2 of issue #7: the finished
+// report shows a slim footer (navigation hints) instead of the task view's
+// progress bar and run counts.
+func TestReportFooterOmitsProgressBar(t *testing.T) {
+	m := newReportModel(t, func(results TaskResult) string {
+		return "FINAL REPORT"
+	}, 3)
+	m.Update(taskStartedMsg{ID: "task-0", At: time.Now()})
+	m.Update(executorFinishedMsg{})
+	if !m.reportActive {
+		t.Fatal("expected the report to take over the frame")
+	}
+
+	view := m.View().Content
+	if strings.Contains(view, "▰") || strings.Contains(view, "▱") {
+		t.Fatalf("report footer must not render the progress bar, got:\n%s", view)
+	}
+	if strings.Contains(view, "3/3") {
+		t.Fatalf("report footer must not render run counts, got:\n%s", view)
+	}
+	for _, want := range []string{"b back", "PgUp"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("expected report footer to contain %q, got:\n%s", want, view)
+		}
+	}
+}
+
 // TestEmptyReportKeepsAutoExit pins the opt-out: a renderer that returns
 // nothing leaves the normal completion flow (auto-exit) untouched.
 func TestEmptyReportKeepsAutoExit(t *testing.T) {

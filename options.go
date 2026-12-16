@@ -10,10 +10,23 @@ const (
 	Parallel
 )
 
+// LogView selects which logs the TUI's right pane shows. Toggle at runtime
+// with the l key.
+type LogView int
+
+const (
+	// PerStepLogs shows only the selected step's logs (default).
+	PerStepLogs LogView = iota
+	// MergedLogs shows every step's logs in arrival order, each line
+	// prefixed with its step id (matching the console runner's format).
+	MergedLogs
+)
+
 // Options configures a pipeline run (see the With* helpers).
 type Options struct {
 	Mode         ExecutionMode
 	LogCapacity  int
+	LogView      LogView
 	Theme        Theme
 	StatusBar    StatusBarRenderer
 	Title        string
@@ -38,12 +51,23 @@ func WithLogCapacity(lines int) Option {
 	return func(o *Options) { o.LogCapacity = lines }
 }
 
+// WithLogView sets the default log display mode for the TUI's right pane:
+// PerStepLogs (default) shows only the selected step's logs, MergedLogs shows
+// the whole run's output interleaved in arrival order with each line prefixed
+// by its step id. The l key toggles the mode at runtime.
+func WithLogView(view LogView) Option {
+	return func(o *Options) { o.LogView = view }
+}
+
 // WithTheme overrides visual defaults.
 func WithTheme(theme Theme) Option {
 	return func(o *Options) { o.Theme = theme }
 }
 
-// WithStatusBar registers a footer renderer.
+// WithStatusBar registers a footer renderer. While the final report is on
+// screen (WithReport), the report's own slim footer replaces it: progress
+// and run counts are noise on the finished output — put anything report-
+// specific in the report renderer instead.
 func WithStatusBar(renderer StatusBarRenderer) Option {
 	return func(o *Options) { o.StatusBar = renderer }
 }
@@ -89,9 +113,11 @@ func WithConsoleWriter(writer ConsoleWriter) Option {
 // finishes normally, the renderer is called with a snapshot of the produced
 // results and its output takes over the TUI frame as a full-width, scrollable
 // panel — the UI then waits for the usual exit key, overriding auto-exit so
-// the report can be read. Return an empty (or whitespace-only) string to keep
-// the normal completion flow instead. The report is ignored in console mode
-// (WithTUI(false)).
+// the report can be read. Navigation keys scroll and page through it; b (or
+// h / left arrow) goes back to the task view with the run's final state, and
+// r brings the report back. Return an empty (or whitespace-only) string to
+// keep the normal completion flow instead. The report is ignored in console
+// mode (WithTUI(false)).
 func WithReport(render ReportRenderer) Option {
 	return func(o *Options) {
 		o.Report = render
@@ -118,6 +144,7 @@ type RunSummary struct {
 func defaultOptions() Options {
 	return Options{
 		Mode:         Sequential,
+		LogView:      PerStepLogs,
 		Theme:        DefaultTheme(),
 		Title:        "Task Runner",
 		AutoExit:     true,

@@ -181,6 +181,7 @@ When a question completes, its summary lines are appended to the log and the pro
 
 - `WithExecutionMode(mode)` — sequential or parallel scheduling.
 - `WithLogCapacity(lines)` — limit log lines retained per task (0 keeps everything).
+- `WithLogView(view)` — default log pane mode: `PerStepLogs` (default) or `MergedLogs`; the `l` key toggles at runtime.
 - `WithTheme(theme)` — override the visual theme (see `Theme` and `DefaultTheme` to start).
 - `WithStatusBar(func(RunSummary) string)` — render custom text at the footer.
 - `WithTitle(title)` — heading shown above the panes.
@@ -196,10 +197,15 @@ When a question completes, its summary lines are appended to the log and the pro
 - `↑/k` and `↓/j`: move between steps.
 - `f`: follow the most recently active step.
 - `g` / `G`: jump to the top/bottom of the log.
+- `l`: toggle the log pane between per-step (selected step only) and merged (whole run, lines prefixed with their step id) mode.
 - `Enter`: accept the prompt to exit when auto-exit is disabled.
 - `q`, `Esc`, `Ctrl+C`: cancel the run.
 
-When the final report is on screen (see below), `↑/k` and `↓/j` scroll it and `g` / `G` jump to its top/bottom.
+When the final report is on screen (see below):
+
+- `↑/k` and `↓/j` scroll the report line by line; `space`, `PgDn`, `PgUp` page through it.
+- `g` / `G` jump to its top/bottom.
+- `b` (or `h` / `←`): go back to the task view, keeping the run's final state. `r` brings the report back — the scroll position is preserved.
 
 ### Final report
 
@@ -219,6 +225,8 @@ err := pipestep.Run(ctx, configurePipeline,
 ```
 
 The renderer returns any string block — plain text or lipgloss-styled (plain lines pick up the theme's log color; lines that already carry ANSI styling pass through untouched). Return an empty string to keep the normal completion flow, e.g. when a condition makes the report irrelevant. The report is ignored in console mode (`WithTUI(false)`).
+
+While the report is on screen the footer drops the task view's progress bar in favor of navigation hints. Page through long reports with `space` / `PgDn` / `PgUp`, and press `b` to go back to the task view — the run's final state (task list, per-step or merged logs) is preserved. `r` brings the report back at the same scroll position, and the exit keys still exit.
 
 ---
 
