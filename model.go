@@ -104,7 +104,6 @@ func (m *model) tickCmd() tea.Cmd {
 }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	debugLogUpdate(msg)
 	if wrapped, ok := msg.(listenResultMsg); ok {
 		// The tagged message came from the pending listenCmd: that
 		// listener has been consumed, so a fresh one may be issued at
@@ -212,13 +211,11 @@ func (m *model) handleKey(msg tea.KeyMsg) tea.Cmd {
 		if m.controller != nil {
 			m.controller.Cancel()
 		}
-		debugLog("handleKey %q: cancel + quit", msg.String())
 		return tea.Quit
 	case "ctrl+c":
 		if m.controller != nil {
 			m.controller.Cancel()
 		}
-		debugLog("handleKey %q: cancel + quit", msg.String())
 		return tea.Quit
 	case "up", "k":
 		if len(m.tasks) == 0 {
@@ -250,7 +247,6 @@ func (m *model) handleKey(msg tea.KeyMsg) tea.Cmd {
 			if m.controller != nil {
 				m.controller.Cancel()
 			}
-			debugLog("handleKey %q: run finished, quit", msg.String())
 			return tea.Quit
 		}
 		m.pinned = true

@@ -60,7 +60,6 @@ func startTUIRuntime(ctx context.Context, specs []taskSpec, config Options) (*ru
 // constructor. Tests use it to drive the full TUI runtime — controller, event
 // bus, bridge, model, and Bubble Tea program — over piped I/O.
 func startTUIRuntimeWithProgram(ctx context.Context, specs []taskSpec, config Options, newProgram func(tea.Model, ...tea.ProgramOption) *tea.Program) (*runHandle, error) {
-	debugLog("runtime: TUI starting")
 	updateCh := make(chan tea.Msg)
 	bus := newEventBus()
 
@@ -84,9 +83,7 @@ func startTUIRuntimeWithProgram(ctx context.Context, specs []taskSpec, config Op
 	go ctrl.Run()
 
 	go func() {
-		debugLog("runtime: program.Run starting")
 		_, programErr := program.Run()
-		debugLog("runtime: program.Run returned err=%v", programErr)
 		close(stop)
 		// ensure the controller is brought down if the UI exits first
 		ctrl.Cancel()
@@ -94,7 +91,6 @@ func startTUIRuntimeWithProgram(ctx context.Context, specs []taskSpec, config Op
 		if err == nil {
 			err = ctrl.Result()
 		}
-		debugLog("runtime: shutdown complete err=%v", err)
 		h.finished <- err
 		close(h.done)
 	}()
