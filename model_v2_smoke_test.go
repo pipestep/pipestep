@@ -73,7 +73,7 @@ func TestModelRendersPolishedUI(t *testing.T) {
 	m.Update(taskFinishedMsg{ID: "alpha", At: finishedAt})
 
 	done := m.View().Content
-	for _, want := range []string{"Demo", "Alpha step", "✔1", "1/1"} {
+	for _, want := range []string{"Demo", "Alpha step", "✓1", "1/1"} {
 		if !strings.Contains(done, want) {
 			t.Fatalf("expected finished view to contain %q, got:\n%s", want, done)
 		}

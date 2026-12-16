@@ -236,7 +236,7 @@ When `WithTUI(false)` is supplied, `clui` emits progress, logs, and results to s
 
 `Theme` defines lipgloss styles for every surface (header title and hints, panes, log text, per-status badges, task list meta column). Start with `clui.DefaultTheme()` and mutate the styles you care about before passing it through `WithTheme`.
 
-The TUI ships with sensible chrome out of the box: a header row with live status counters (`✔`/`✖`/`◐`/`○`) and an elapsed timer, per-step spinners and progress, and a footer with an overall progress bar and key hints.
+The TUI ships with sensible chrome out of the box: a header row with live status counters (`✓`/`✗`/`●`/`○`) and an elapsed timer, per-step spinners and progress, and a footer with an overall progress bar and key hints.
 
 The status bar renderer receives a `RunSummary` (`Completed`, `Failed`, `Running`, `Total`, `Elapsed`). Return any string to replace the default footer.
 

@@ -20,6 +20,11 @@ type model struct {
 	controller    *controller
 	updates       <-chan tea.Msg
 	updatesClosed bool
+	// listening is true while a listenCmd goroutine waits on updates.
+	// Only one listener may be pending: concurrent readers of a channel
+	// hand their results to the event loop in scheduling order, which
+	// scrambles engine messages (log lines arriving out of order).
+	listening bool
 
 	width  int
 	height int
@@ -100,6 +105,13 @@ func (m *model) tickCmd() tea.Cmd {
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	debugLogUpdate(msg)
+	if wrapped, ok := msg.(listenResultMsg); ok {
+		// The tagged message came from the pending listenCmd: that
+		// listener has been consumed, so a fresh one may be issued at
+		// the end of this Update.
+		m.listening = false
+		msg = wrapped.inner
+	}
 	var cmds []tea.Cmd
 	questionHandled := false
 
@@ -842,7 +854,9 @@ func (m *model) renderHeaderMeta() string {
 		m.statusSegment(taskFailed, failed),
 		m.statusSegment(taskRunning, running),
 		m.statusSegment(taskPending, waiting),
-		m.opts.Theme.HeaderHint.Render(fmt.Sprintf("⏱ %s", time.Since(m.started).Round(time.Second))),
+		// No clock glyph: U+23F1 is emoji-eligible and some terminals draw
+		// it as a color alarm clock, overriding the theme. Plain text only.
+		m.opts.Theme.HeaderHint.Render(time.Since(m.started).Round(time.Second).String()),
 	}
 	return strings.Join(segments, " "+sep+" ")
 }
@@ -911,16 +925,21 @@ func (m *model) indexOfTask(id string) int {
 	return m.selected
 }
 
+// listenResultMsg tags a message delivered by listenCmd so Update can tell
+// that the pending listener has been consumed and may be replaced.
+type listenResultMsg struct{ inner tea.Msg }
+
 func (m *model) listenCmd() tea.Cmd {
-	if m.updatesClosed {
+	if m.updatesClosed || m.listening {
 		return nil
 	}
+	m.listening = true
 	return func() tea.Msg {
 		msg, ok := <-m.updates
 		if !ok {
 			return executorFinishedMsg{}
 		}
-		return msg
+		return listenResultMsg{inner: msg}
 	}
 }
 
@@ -1003,11 +1022,11 @@ func statusIcon(status taskStatus) string {
 	case taskReady:
 		return "◇"
 	case taskRunning:
-		return "◐"
+		return "●"
 	case taskSuccess:
-		return "✔"
+		return "✓"
 	case taskFailed:
-		return "✖"
+		return "✗"
 	case taskCanceled:
 		return "⊘"
 	default:
