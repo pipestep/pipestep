@@ -630,7 +630,15 @@ func (m *model) styledLogContent(task *taskView) string {
 	}
 	lines := make([]string, len(task.logs))
 	for i, line := range task.logs {
-		lines[i] = m.opts.Theme.Log.Render(line)
+		if strings.ContainsRune(line, '\x1b') {
+			// Captured console output already carries the writer's ANSI
+			// styling. Re-styling it would nest escape sequences inside the
+			// sliding viewport, which tears frames in some terminals; pass
+			// those lines through untouched instead.
+			lines[i] = line
+		} else {
+			lines[i] = m.opts.Theme.Log.Render(line)
+		}
 	}
 	return strings.Join(lines, "\n")
 }
