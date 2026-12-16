@@ -58,7 +58,7 @@ func main() {
 			fmt.Println("doing work...")           // captured and shown per task
 			processedKey.Set(step, "result")       // typed output
 			return nil
-		}, pipestep.StepTitle("Process input"))
+		}, pipestep.StepTitle("Process input"), pipestep.StepProvides(processedKey))
 
 		p.Step("report", func(ctx context.Context, step *pipestep.StepContext) error {
 			fmt.Println("received:", processedKey.MustFromStep(step))
