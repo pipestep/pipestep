@@ -38,7 +38,7 @@ This document describes the structure, data flow, and integration points for the
 
 ## Configuration, Theming, and Writers
 
-- `Options` control execution mode, log retention, theme, status bar, title, auto-exit, TUI toggle, alt screen, height, and console writer (`options.go`).
+- `Options` control execution mode, log retention, theme, status bar, title, auto-exit, TUI toggle, alt screen, height, console writer, and the final report renderer (`options.go`).
 - `DefaultTheme` (`theme.go`) defines lipgloss styles for list panes, viewport, divider, status bar, and per-status colors.
 - `ConsoleWriter` abstraction (`writer.go`) prints colorized messages, renders JSON with syntax highlighting, and supports error/warning helpers. Inject a custom implementation with `WithConsoleWriter`.
 
@@ -65,8 +65,9 @@ This document describes the structure, data flow, and integration points for the
 ## UI Model & Rendering
 
 - The Bubble Tea `model` (`model.go`) mirrors controller state. It consumes the `tea.Msg` stream produced by the event bridge (`forwardEvents`) and updates task logs, progress bars, and statuses. A one-second `tickMsg` loop keeps spinners (derived from wall-clock time) and the elapsed timer fresh between controller events.
-- Keyboard handlers allow quitting, navigation, log scrolling (`g`/`G`), and follow-mode toggling.
+- Keyboard handlers allow quitting, navigation, log scrolling (`g`/`G`), and follow-mode toggling. While the final report is on screen, the same keys scroll and jump within the report instead.
 - `View` composes: a header row (title plus status counters and elapsed time), a split-pane body (task list with per-task percentage/duration meta, log viewport, progress panel), a status bar (custom renderer or a built-in overall-progress footer with key hints), and an exit prompt.
+- The final report (`WithReport`): when the run finishes normally and the renderer returns non-empty output, it replaces the split-pane body with a full-width, scrollable panel and holds the UI open for the exit key (auto-exit is overridden). The renderer receives a `TaskResult` snapshot; a panicking renderer degrades to the normal completion flow.
 - Log content is styled with `Theme.Log` and only re-set when it changes, so manual scrolling is not disrupted by periodic ticks.
 - Layout routines adjust widths, heights, and progress bar width dynamically, respecting `MaxHeight` and theme styles.
 - Summary data feeds the status bar renderers (`updateSummary`).

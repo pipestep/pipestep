@@ -46,6 +46,7 @@ func main() {
 		pipestep.WithLogCapacity(200),
 		pipestep.WithTheme(theme),
 		pipestep.WithStatusBar(statusBar),
+		pipestep.WithReport(buildReport),
 		pipestep.WithAutoExit(false),
 		pipestep.WithTitle("Demo Pipeline"),
 		pipestep.WithTUI(true),
@@ -87,6 +88,34 @@ func configurePipeline(p *pipestep.Pipeline) {
 	p.Step("publish", publishResults,
 		pipestep.StepTitle("Publish"),
 		pipestep.StepNeeds(processedDataKey, targetKey, publishApprovalKey, releaseNotesKey),
+	)
+}
+
+// buildReport renders the final report shown when the pipeline finishes —
+// the "pipeline gathers data, the report is the product" shape. It receives a
+// snapshot of everything the steps produced and returns the block the TUI
+// displays full-width.
+func buildReport(results pipestep.TaskResult) string {
+	processed, _ := processedDataKey.From(results)
+	target, _ := targetKey.From(results)
+	approved, _ := publishApprovalKey.From(results)
+	notes, _ := releaseNotesKey.From(results)
+
+	approvedText := "no"
+	if approved {
+		approvedText = "yes"
+	}
+	if strings.TrimSpace(notes) == "" {
+		notes = "(none)"
+	}
+
+	return lipgloss.JoinVertical(lipgloss.Left,
+		lipgloss.NewStyle().Bold(true).Render("Publish Report"),
+		"===============",
+		fmt.Sprintf("Payload:   %s", processed),
+		fmt.Sprintf("Target:    %s", target),
+		fmt.Sprintf("Approved:  %s", approvedText),
+		fmt.Sprintf("Notes:     %s", notes),
 	)
 }
 

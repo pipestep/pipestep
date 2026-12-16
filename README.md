@@ -189,6 +189,7 @@ When a question completes, its summary lines are appended to the log and the pro
 - `WithAltScreen(on)` — use the alternate screen buffer.
 - `WithMaxHeight(n)` — clamp the UI height (handy inside CI logs).
 - `WithConsoleWriter(writer)` — control the colorized writer steps log through.
+- `WithReport(render)` — show a final report panel when the run finishes (TUI only; see below).
 
 ### Keyboard shortcuts (TUI)
 
@@ -197,6 +198,27 @@ When a question completes, its summary lines are appended to the log and the pro
 - `g` / `G`: jump to the top/bottom of the log.
 - `Enter`: accept the prompt to exit when auto-exit is disabled.
 - `q`, `Esc`, `Ctrl+C`: cancel the run.
+
+When the final report is on screen (see below), `↑/k` and `↓/j` scroll it and `g` / `G` jump to its top/bottom.
+
+### Final report
+
+For "pipeline as data gathering, report as the product" workflows, register a renderer with `WithReport`. When the run finishes normally, it is called with a snapshot of the produced results, and its output takes over the TUI frame as a full-width, scrollable panel. Auto-exit is overridden while a report is shown, so the UI waits for `Enter` (or `Ctrl+C`) before the program exits and `Wait` returns:
+
+```go
+err := pipestep.Run(ctx, configurePipeline,
+	pipestep.WithReport(func(results pipestep.TaskResult) string {
+		target := targetKey.From(results) // typed access, like everywhere else
+		return lipgloss.JoinVertical(lipgloss.Left,
+			"Publish Report",
+			"=============",
+			fmt.Sprintf("Target: %s", target),
+		)
+	}),
+)
+```
+
+The renderer returns any string block — plain text or lipgloss-styled (plain lines pick up the theme's log color; lines that already carry ANSI styling pass through untouched). Return an empty string to keep the normal completion flow, e.g. when a condition makes the report irrelevant. The report is ignored in console mode (`WithTUI(false)`).
 
 ---
 

@@ -47,6 +47,12 @@ type model struct {
 	questionTitle string
 	questionTask  string
 
+	// reportActive is set when the final report (WithReport) took over the
+	// frame after a successful run; the body then shows the report instead
+	// of the task list and log pane.
+	reportActive   bool
+	reportViewport viewport.Model
+
 	lastViewportContent string
 	lastViewportTask    string
 }
@@ -88,6 +94,8 @@ func newModel(specs []taskSpec, opts Options, updates <-chan tea.Msg, ctrl *cont
 		started:    time.Now(),
 	}
 	m.viewport = viewport.New()
+	m.reportViewport = viewport.New()
+	m.reportViewport.SoftWrap = true
 	m.progressBar = progress.New(
 		progress.WithColors(lipgloss.Color("#8B5CF6"), lipgloss.Color("#38BDF8")),
 		progress.WithoutPercentage(),
@@ -160,9 +168,15 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case executorFinishedMsg:
 		m.updatesClosed = true
-		m.waitingForExit = !m.opts.AutoExit
-		if m.opts.AutoExit {
-			cmds = append(cmds, tea.Quit)
+		if m.activateReport() {
+			// The report takes over the frame and must stay readable:
+			// keep the UI open for the exit key even with AutoExit on.
+			m.waitingForExit = true
+		} else {
+			m.waitingForExit = !m.opts.AutoExit
+			if m.opts.AutoExit {
+				cmds = append(cmds, tea.Quit)
+			}
 		}
 	case executorErroredMsg:
 		m.updatesClosed = true
@@ -218,6 +232,10 @@ func (m *model) handleKey(msg tea.KeyMsg) tea.Cmd {
 		}
 		return tea.Quit
 	case "up", "k":
+		if m.reportActive {
+			m.reportViewport.ScrollUp(1)
+			break
+		}
 		if len(m.tasks) == 0 {
 			return nil
 		}
@@ -226,6 +244,10 @@ func (m *model) handleKey(msg tea.KeyMsg) tea.Cmd {
 		}
 		m.pinned = true
 	case "down", "j":
+		if m.reportActive {
+			m.reportViewport.ScrollDown(1)
+			break
+		}
 		if len(m.tasks) == 0 {
 			return nil
 		}
@@ -234,13 +256,24 @@ func (m *model) handleKey(msg tea.KeyMsg) tea.Cmd {
 		}
 		m.pinned = true
 	case "f":
+		if m.reportActive {
+			break
+		}
 		m.pinned = false
 		if m.lastActive != "" {
 			m.selected = m.indexOfTask(m.lastActive)
 		}
 	case "g":
+		if m.reportActive {
+			m.reportViewport.GotoTop()
+			break
+		}
 		m.viewport.GotoTop()
 	case "G":
+		if m.reportActive {
+			m.reportViewport.GotoBottom()
+			break
+		}
 		m.viewport.GotoBottom()
 	case "enter", "ctrl+j":
 		if m.waitingForExit {
@@ -326,6 +359,10 @@ func (m *model) followTask(id string) {
 func (m *model) View() tea.View {
 	if !m.ready {
 		return tea.NewView("starting up…")
+	}
+
+	if m.reportActive {
+		return m.viewReport()
 	}
 
 	m.adjustLayout()
@@ -452,6 +489,10 @@ func (m *model) adjustLayout() {
 		barWidth = 1
 	}
 	m.progressBar.SetWidth(barWidth)
+
+	if m.reportActive {
+		m.sizeReportViewport()
+	}
 }
 
 func (m *model) viewportExtraHeight() int {
@@ -524,6 +565,94 @@ func (m *model) renderExitPrompt() string {
 		return lipgloss.PlaceHorizontal(m.width, lipgloss.Left, rendered)
 	}
 	return rendered
+}
+
+// activateReport renders the registered final report (WithReport), if any.
+// A non-empty report takes over the TUI frame; the caller must keep the UI
+// open so the report can be read. It reports whether the report is on screen.
+func (m *model) activateReport() bool {
+	if m.opts.Report == nil {
+		return false
+	}
+	content := strings.TrimRight(m.renderReport(), "\n")
+	if strings.TrimSpace(content) == "" {
+		return false
+	}
+	m.reportActive = true
+	m.reportViewport.SetContent(m.styledReportContent(content))
+	if m.width > 0 && m.height > 0 {
+		m.sizeReportViewport()
+	}
+	return true
+}
+
+// renderReport calls the user's renderer with a results snapshot. A panic in
+// the renderer is treated as "no report" so a broken renderer can never take
+// the UI down with it.
+func (m *model) renderReport() (out string) {
+	defer func() {
+		if r := recover(); r != nil {
+			out = ""
+		}
+	}()
+	var results TaskResult
+	if m.controller != nil {
+		results = m.controller.Results()
+	}
+	return m.opts.Report(results)
+}
+
+// styledReportContent applies the same per-line rule as the log pane: lines
+// that already carry ANSI styling pass through untouched, plain lines get the
+// theme's log style.
+func (m *model) styledReportContent(content string) string {
+	lines := strings.Split(content, "\n")
+	styled := make([]string, len(lines))
+	for i, line := range lines {
+		if strings.ContainsRune(line, '\x1b') {
+			styled[i] = line
+		} else {
+			styled[i] = m.opts.Theme.Log.Render(line)
+		}
+	}
+	return strings.Join(styled, "\n")
+}
+
+// sizeReportViewport fits the report pane to the current window: full width
+// minus the pane border and padding, spanning the body area.
+func (m *model) sizeReportViewport() {
+	inner := m.width - 4 // border + horizontal padding of the report pane
+	if inner < 1 {
+		inner = 1
+	}
+	m.reportViewport.SetWidth(inner)
+	m.reportViewport.SetHeight(m.bodyHeight())
+}
+
+// viewReport renders the final report taking over the frame: header, the
+// report pane, status bar, and the exit prompt.
+func (m *model) viewReport() tea.View {
+	m.adjustLayout()
+
+	pane := m.opts.Theme.Panes.Viewport.
+		Width(m.reportViewport.Width()).
+		Height(m.reportViewport.Height()).
+		Render(m.reportViewport.View())
+
+	sections := make([]string, 0, 4)
+	if header := m.renderHeader(); header != "" {
+		sections = append(sections, header)
+	}
+	sections = append(sections, pane)
+	if footer := m.renderFooter(); footer != "" {
+		sections = append(sections, footer)
+	}
+	if prompt := m.renderExitPrompt(); prompt != "" {
+		sections = append(sections, prompt)
+	}
+	view := tea.NewView(lipgloss.JoinVertical(lipgloss.Left, sections...) + "\n")
+	view.AltScreen = m.opts.UseAltScreen
+	return view
 }
 
 func (m *model) renderDivider(height int) string {
@@ -903,7 +1032,11 @@ func (m *model) defaultStatusBarContent() string {
 		lipgloss.NewStyle().Foreground(lipgloss.Color("#334155")).Render(strings.Repeat("▱", barWidth-filled))
 	label := m.opts.Theme.HeaderHint.Render(fmt.Sprintf("%d/%d", done, total))
 	left := bar + " " + label
-	hint := m.opts.Theme.HeaderHint.Render("↑/↓ select · g/G scroll · f follow · q quit")
+	hintText := "↑/↓ select · g/G scroll · f follow · q quit"
+	if m.reportActive {
+		hintText = "↑/↓ scroll · g/G top/bottom · q quit"
+	}
+	hint := m.opts.Theme.HeaderHint.Render(hintText)
 	if m.width > 0 {
 		if gap := avail - lipgloss.Width(left) - lipgloss.Width(hint) - 1; gap >= 1 {
 			left += strings.Repeat(" ", gap) + hint
