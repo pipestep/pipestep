@@ -1,0 +1,22 @@
+# Compiled binaries
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Go test binaries and coverage
+*.test
+*.out
+coverage.*
+
+# Build outputs
+bin/
+dist/
+
+# Workspace directories
+.idea/
+.vscode/
+
+# OS files
+.DS_Store

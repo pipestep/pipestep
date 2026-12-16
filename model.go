@@ -1,0 +1,1028 @@
+package clui
+
+import (
+	"fmt"
+	"image/color"
+	"strings"
+	"time"
+
+	"charm.land/bubbles/v2/progress"
+	"charm.land/bubbles/v2/viewport"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+)
+
+type model struct {
+	opts       Options
+	tasks      []*taskView
+	taskLookup map[string]*taskView
+
+	controller    *controller
+	updates       <-chan tea.Msg
+	updatesClosed bool
+
+	width  int
+	height int
+	ready  bool
+
+	selected   int
+	pinned     bool
+	lastActive string
+
+	viewport       viewport.Model
+	summary        RunSummary
+	started        time.Time
+	titleHeight    int
+	footerHeight   int
+	footerView     string
+	waitingForExit bool
+	progressBar    progress.Model
+
+	question      *inlineQuestionSession
+	questionTitle string
+	questionDesc  string
+	questionTask  string
+
+	lastViewportContent string
+	lastViewportTask    string
+}
+
+type taskView struct {
+	spec   TaskSpec
+	status taskStatus
+
+	logs []string
+
+	progress     float64
+	progressNote string
+
+	startedAt  time.Time
+	finishedAt time.Time
+
+	err      error
+	canceled bool
+}
+
+func newModel(specs []TaskSpec, opts Options, updates <-chan tea.Msg, ctrl *controller) *model {
+	tasks := make([]*taskView, len(specs))
+	index := make(map[string]*taskView, len(specs))
+	for i, spec := range specs {
+		tv := &taskView{
+			spec:   spec,
+			status: taskPending,
+		}
+		tasks[i] = tv
+		index[spec.ID] = tv
+	}
+	m := &model{
+		opts:       opts,
+		tasks:      tasks,
+		taskLookup: index,
+		controller: ctrl,
+		updates:    updates,
+		selected:   0,
+		started:    time.Now(),
+	}
+	m.viewport = viewport.New()
+	m.progressBar = progress.New(
+		progress.WithColors(lipgloss.Color("#8B5CF6"), lipgloss.Color("#38BDF8")),
+		progress.WithoutPercentage(),
+	)
+	return m
+}
+
+func (m *model) Init() tea.Cmd {
+	return tea.Batch(m.listenCmd(), m.tickCmd())
+}
+
+func (m *model) tickCmd() tea.Cmd {
+	return tea.Tick(time.Second, func(time.Time) tea.Msg { return tickMsg{} })
+}
+
+func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	var cmds []tea.Cmd
+	questionHandled := false
+
+	if m.question != nil {
+		qCmd, consumed := m.question.Update(msg)
+		if qCmd != nil {
+			cmds = append(cmds, qCmd)
+		}
+		if consumed {
+			if _, isKey := msg.(tea.KeyMsg); isKey {
+				questionHandled = true
+			}
+		}
+		if m.question != nil && m.question.isFinished() {
+			m.question = nil
+			m.questionTitle = ""
+			m.questionDesc = ""
+			m.questionTask = ""
+		}
+	}
+
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width = msg.Width
+		m.height = msg.Height
+		m.adjustLayout()
+		m.ready = true
+	case tea.KeyMsg:
+		if questionHandled {
+			break
+		}
+		if cmd := m.handleKey(msg); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+	case taskStartedMsg:
+		m.onTaskStarted(msg)
+	case taskOutputMsg:
+		m.onTaskOutput(msg)
+	case taskProgressMsg:
+		m.onTaskProgress(msg)
+	case taskFinishedMsg:
+		m.onTaskFinished(msg)
+	case scheduleDiagnosticsMsg:
+		if task := m.taskLookup[msg.TaskID]; task != nil {
+			task.appendLog("[scheduler] "+msg.Message, m.opts.LogCapacity)
+		}
+	case executorFinishedMsg:
+		m.updatesClosed = true
+		m.waitingForExit = !m.opts.AutoExit
+		if m.opts.AutoExit {
+			cmds = append(cmds, tea.Quit)
+		}
+	case executorErroredMsg:
+		m.updatesClosed = true
+		m.waitingForExit = !m.opts.AutoExit
+		if m.opts.AutoExit {
+			cmds = append(cmds, tea.Quit)
+		}
+	case tickMsg:
+		// Periodic redraw keeps spinners, elapsed time, and progress
+		// fresh between controller events; state updates below.
+	case questionStartedMsg:
+		m.question = msg.Session
+		m.questionTitle = msg.Title
+		m.questionDesc = msg.Description
+		m.questionTask = msg.TaskID
+		if m.question != nil {
+			if m.viewport.Width() > 0 {
+				m.question.SetWidth(m.viewport.Width())
+			}
+			if cmd := m.question.Init(); cmd != nil {
+				cmds = append(cmds, cmd)
+			}
+		}
+	case questionFinishedMsg:
+		if m.question != nil && m.question.TaskID() == msg.TaskID {
+			m.question = nil
+		}
+		m.questionTitle = ""
+		m.questionDesc = ""
+		m.questionTask = ""
+	}
+
+	if m.ready {
+		m.refreshViewport()
+		m.updateSummary()
+	}
+
+	if m.updatesClosed {
+		return m, tea.Batch(cmds...)
+	}
+	cmds = append(cmds, m.listenCmd(), m.tickCmd())
+	return m, tea.Batch(cmds...)
+}
+
+func (m *model) handleKey(msg tea.KeyMsg) tea.Cmd {
+	switch msg.String() {
+	case "q", "esc":
+		if m.controller != nil {
+			m.controller.Cancel()
+		}
+		return tea.Quit
+	case "ctrl+c":
+		if m.controller != nil {
+			m.controller.Cancel()
+		}
+		return tea.Quit
+	case "up", "k":
+		if len(m.tasks) == 0 {
+			return nil
+		}
+		if m.selected > 0 {
+			m.selected--
+		}
+		m.pinned = true
+	case "down", "j":
+		if len(m.tasks) == 0 {
+			return nil
+		}
+		if m.selected < len(m.tasks)-1 {
+			m.selected++
+		}
+		m.pinned = true
+	case "f":
+		m.pinned = false
+		if m.lastActive != "" {
+			m.selected = m.indexOfTask(m.lastActive)
+		}
+	case "g":
+		m.viewport.GotoTop()
+	case "G":
+		m.viewport.GotoBottom()
+	case "enter":
+		if m.waitingForExit {
+			if m.controller != nil {
+				m.controller.Cancel()
+			}
+			return tea.Quit
+		}
+		m.pinned = true
+	}
+	return nil
+}
+
+func (m *model) onTaskStarted(msg taskStartedMsg) {
+	task := m.taskLookup[msg.ID]
+	if task == nil {
+		return
+	}
+	task.status = taskRunning
+	task.startedAt = msg.At
+	task.progress = 0
+	task.progressNote = ""
+	m.followTask(msg.ID)
+}
+
+func (m *model) onTaskOutput(msg taskOutputMsg) {
+	task := m.taskLookup[msg.ID]
+	if task == nil {
+		return
+	}
+	task.appendLog(msg.Line, m.opts.LogCapacity)
+	m.followTask(msg.ID)
+}
+
+func (m *model) onTaskProgress(msg taskProgressMsg) {
+	task := m.taskLookup[msg.ID]
+	if task == nil {
+		return
+	}
+	task.progress = clamp01(msg.Percent)
+	task.progressNote = msg.Note
+	m.followTask(msg.ID)
+}
+
+func (m *model) onTaskFinished(msg taskFinishedMsg) {
+	task := m.taskLookup[msg.ID]
+	if task == nil {
+		return
+	}
+	task.finishedAt = msg.At
+	task.err = msg.Err
+	task.canceled = msg.Canceled
+	if msg.Canceled {
+		task.status = taskCanceled
+		task.progress = 1
+		if task.progressNote == "" {
+			task.progressNote = "canceled"
+		}
+	} else if msg.Err != nil {
+		task.status = taskFailed
+		task.progress = 1
+		if msg.Err != nil {
+			task.progressNote = msg.Err.Error()
+		}
+	} else {
+		task.status = taskSuccess
+		task.progress = 1
+		if task.progressNote == "" {
+			task.progressNote = "completed"
+		}
+	}
+	m.followTask(msg.ID)
+}
+
+func (m *model) followTask(id string) {
+	m.lastActive = id
+	if m.pinned {
+		return
+	}
+	m.selected = m.indexOfTask(id)
+}
+
+func (m *model) View() tea.View {
+	if !m.ready {
+		return tea.NewView("starting up…")
+	}
+
+	m.adjustLayout()
+
+	bodyHeight := m.bodyHeight()
+	listWidth := m.listWidth()
+	paneHeight := m.viewport.Height() + m.viewportExtraHeight()
+	if paneHeight > bodyHeight {
+		paneHeight = bodyHeight
+	}
+	if paneHeight < 3 {
+		paneHeight = 3
+	}
+	viewportPane := m.opts.Theme.Panes.Viewport.
+		Width(m.viewport.Width()).
+		Height(paneHeight).
+		Render(m.viewportContent())
+
+	questionContent := m.renderQuestion()
+	var questionPane string
+	if questionContent != "" {
+		questionPane = m.opts.Theme.Panes.Viewport.
+			Width(m.viewport.Width()).
+			Render(questionContent)
+	}
+
+	rightColumn := viewportPane
+	if questionPane != "" {
+		rightColumn = lipgloss.JoinVertical(lipgloss.Left, rightColumn, questionPane)
+	}
+
+	rightHeight := lipgloss.Height(rightColumn)
+	if rightHeight < 1 {
+		rightHeight = 1
+	}
+
+	listStyle := m.opts.Theme.Panes.List.Width(listWidth)
+	listInner := listWidth - 4 // border + horizontal padding of the list pane
+	if listInner < 1 {
+		listInner = 1
+	}
+	listContent := m.renderTaskList(listInner)
+	frameHeight := lipgloss.Height(listStyle.Render("x")) - lipgloss.Height("x")
+	if frameHeight < 0 {
+		frameHeight = 0
+	}
+	contentHeight := rightHeight - frameHeight
+	if contentHeight < 0 {
+		contentHeight = 0
+	}
+	listBody := lipgloss.NewStyle().
+		Width(listInner).
+		Height(contentHeight).
+		AlignVertical(lipgloss.Top).
+		Render(listContent)
+	listPane := listStyle.Render(listBody)
+
+	divider := m.renderDivider(rightHeight)
+
+	row := lipgloss.JoinHorizontal(
+		lipgloss.Top,
+		listPane,
+		divider,
+		rightColumn,
+	)
+
+	sections := make([]string, 0, 4)
+	if header := m.renderHeader(); header != "" {
+		sections = append(sections, header)
+	}
+	sections = append(sections, row)
+	if footer := m.renderFooter(); footer != "" {
+		sections = append(sections, footer)
+	}
+	if prompt := m.renderExitPrompt(); prompt != "" {
+		sections = append(sections, prompt)
+	}
+	view := tea.NewView(lipgloss.JoinVertical(lipgloss.Left, sections...) + "\n")
+	view.AltScreen = m.opts.UseAltScreen
+	return view
+}
+
+func (m *model) adjustLayout() {
+	if m.width <= 0 || m.height <= 0 {
+		return
+	}
+
+	body := m.bodyHeight()
+	m.viewport.SetWidth(m.computeViewportWidth())
+	if m.question != nil {
+		m.question.SetWidth(m.viewport.Width())
+	}
+
+	questionHeight := 0
+	if questionContent := m.renderQuestion(); questionContent != "" {
+		questionPane := m.opts.Theme.Panes.Viewport.
+			Width(m.viewport.Width()).
+			Render(questionContent)
+		questionHeight = lipgloss.Height(questionPane)
+	}
+
+	extraHeight := m.viewportExtraHeight()
+	logHeight := body - questionHeight - extraHeight
+	if logHeight < 3 {
+		logHeight = 3
+	}
+	maxLogHeight := body - questionHeight
+	if maxLogHeight < 1 {
+		maxLogHeight = 1
+	}
+	if logHeight > maxLogHeight {
+		logHeight = maxLogHeight
+	}
+	if logHeight < 1 {
+		logHeight = 1
+	}
+	m.viewport.SetHeight(logHeight)
+
+	barWidth := m.viewport.Width() - 4
+	if barWidth < 10 {
+		barWidth = m.viewport.Width() - 2
+	}
+	if barWidth < 1 {
+		barWidth = 1
+	}
+	m.progressBar.SetWidth(barWidth)
+}
+
+func (m *model) viewportExtraHeight() int {
+	extra := 0
+	if progressPane := m.renderProgressPane(); progressPane != "" {
+		extra += lipgloss.Height(progressPane)
+	}
+	return extra
+}
+
+func (m *model) renderQuestion() string {
+	if m.question == nil {
+		return ""
+	}
+	content := m.renderActiveQuestion()
+	if content == "" {
+		return ""
+	}
+	return content
+}
+
+func (m *model) renderActiveQuestion() string {
+	view := ""
+	if m.question != nil {
+		view = strings.TrimRight(m.question.View(), "\n")
+	}
+	if strings.TrimSpace(view) == "" && strings.TrimSpace(m.questionTitle) == "" && strings.TrimSpace(m.questionDesc) == "" {
+		return ""
+	}
+
+	var segments []string
+	if title := strings.TrimSpace(m.questionTitle); title != "" {
+		segments = append(segments, m.opts.Theme.Question.Title.Render("Question: "+title))
+	}
+	if desc := strings.TrimSpace(m.questionDesc); desc != "" {
+		segments = append(segments, m.opts.Theme.Question.Description.Render(desc))
+	}
+	if strings.TrimSpace(view) != "" {
+		bodyStyle := m.opts.Theme.Question.Body
+		segments = append(segments, bodyStyle.Render(view))
+	}
+	if len(segments) == 0 {
+		return ""
+	}
+	return lipgloss.JoinVertical(lipgloss.Left, segments...)
+}
+
+func (m *model) viewportContent() string {
+	logs := lipgloss.NewStyle().Width(m.viewport.Width()).Height(m.viewport.Height()).Render(m.viewport.View())
+	if progressPane := m.renderProgressPane(); progressPane != "" {
+		return lipgloss.JoinVertical(lipgloss.Left, logs, progressPane)
+	}
+	return logs
+}
+
+func (m *model) renderFooter() string {
+	if m.footerView == "" {
+		return ""
+	}
+	if m.width > 0 {
+		return lipgloss.PlaceHorizontal(m.width, lipgloss.Left, m.footerView)
+	}
+	return m.footerView
+}
+
+func (m *model) renderExitPrompt() string {
+	if !m.waitingForExit {
+		return ""
+	}
+	msg := "↩ run finished — press Enter or Ctrl+C to exit"
+	rendered := lipgloss.NewStyle().Faint(true).Padding(0, 1).Render(msg)
+	if m.width > 0 {
+		return lipgloss.PlaceHorizontal(m.width, lipgloss.Left, rendered)
+	}
+	return rendered
+}
+
+func (m *model) renderDivider(height int) string {
+	if height < 1 {
+		height = 1
+	}
+	glyph := m.opts.Theme.Panes.Divider.Render("|")
+	if lipgloss.Width(glyph) == 0 {
+		glyph = "|"
+	}
+	lines := make([]string, height)
+	for i := range lines {
+		lines[i] = glyph
+	}
+	return lipgloss.JoinVertical(lipgloss.Left, lines...)
+}
+
+func (m *model) listWidth() int {
+	if m.width == 0 {
+		return 32
+	}
+	divider := m.dividerWidth()
+	borderAllowance := 4
+	minViewport := 20
+
+	width := m.width / 3
+	if width < 18 {
+		width = 18
+	}
+	if width > 46 {
+		width = 46
+	}
+
+	maxWidth := max(m.width-(minViewport+borderAllowance+divider), 12)
+	if width > maxWidth {
+		width = maxWidth
+	}
+	if width < 12 {
+		width = 12
+	}
+	return width
+}
+
+func (m *model) computeViewportWidth() int {
+	if m.width == 0 {
+		return 60
+	}
+	listContent := m.listWidth()
+	borderAllowance := 4
+	divider := m.dividerWidth()
+	available := max(m.width-listContent-borderAllowance-divider, 28)
+	return available
+}
+
+func (m *model) dividerWidth() int {
+	glyph := m.opts.Theme.Panes.Divider.Render("|")
+	width := lipgloss.Width(glyph)
+	if width == 0 {
+		return 1
+	}
+	return width
+}
+
+func (m *model) bodyHeight() int {
+	height := m.height
+	if height <= 0 {
+		return 0
+	}
+	// The header row renders when a title is set or tasks exist.
+	if strings.TrimSpace(m.opts.Title) != "" || len(m.tasks) > 0 {
+		height--
+	}
+	height -= m.footerHeight
+	if m.waitingForExit {
+		height--
+	}
+	if m.opts.MaxHeight > 0 && height > m.opts.MaxHeight {
+		height = m.opts.MaxHeight
+	}
+	if height < 5 {
+		height = 5
+	}
+	return height
+}
+
+func (m *model) refreshViewport() {
+	if len(m.tasks) == 0 {
+		if m.lastViewportContent != "" || m.lastViewportTask != "" {
+			m.viewport.SetContent("")
+			m.lastViewportContent = ""
+			m.lastViewportTask = ""
+		}
+		return
+	}
+	if m.selected < 0 || m.selected >= len(m.tasks) {
+		m.selected = 0
+	}
+	task := m.tasks[m.selected]
+	content := m.styledLogContent(task)
+	if content == m.lastViewportContent && task.spec.ID == m.lastViewportTask {
+		return
+	}
+	m.viewport.SetContent(content)
+	m.viewport.GotoBottom()
+	m.lastViewportContent = content
+	m.lastViewportTask = task.spec.ID
+}
+
+func (m *model) styledLogContent(task *taskView) string {
+	if len(task.logs) == 0 {
+		return ""
+	}
+	lines := make([]string, len(task.logs))
+	for i, line := range task.logs {
+		lines[i] = m.opts.Theme.Log.Render(line)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m *model) renderTaskList(width int) string {
+	if len(m.tasks) == 0 {
+		empty := m.opts.Theme.HeaderHint.Render("no tasks")
+		return lipgloss.NewStyle().Width(width).Render(empty)
+	}
+	lines := make([]string, 0, len(m.tasks))
+	for idx, task := range m.tasks {
+		active := idx == m.selected
+		line := m.renderTaskLine(task, active, width)
+		lines = append(lines, line)
+	}
+	content := strings.Join(lines, "\n")
+	return lipgloss.NewStyle().
+		Width(width).
+		Render(content)
+}
+
+func (m *model) renderProgressPane() string {
+	if len(m.tasks) == 0 {
+		return m.progressBar.ViewAs(0)
+	}
+	if m.selected < 0 || m.selected >= len(m.tasks) {
+		return m.progressBar.ViewAs(0)
+	}
+	task := m.tasks[m.selected]
+	percent := task.progress
+	if task.status == taskSuccess || task.status == taskFailed || task.status == taskCanceled {
+		percent = 1
+	}
+	percent = clamp01(percent)
+	bar := m.progressBar.ViewAs(percent)
+
+	viewWidth := m.viewport.Width()
+	title := task.spec.Title
+	if title == "" {
+		title = task.spec.ID
+	}
+	label := m.opts.Theme.TaskMeta.Render(title)
+	if note := strings.TrimSpace(task.progressNote); note != "" && task.status == taskRunning {
+		label += m.opts.Theme.TaskMeta.Render(" · " + note)
+	}
+	pct := m.opts.Theme.TaskMeta.Render(fmt.Sprintf("%3.0f%%", percent*100))
+	line := label
+	if gap := viewWidth - lipgloss.Width(line) - lipgloss.Width(pct); gap >= 1 {
+		line += strings.Repeat(" ", gap) + pct
+	}
+	return lipgloss.NewStyle().Width(viewWidth).Render(
+		lipgloss.JoinVertical(lipgloss.Left, line, bar),
+	)
+}
+
+func (m *model) renderTaskLine(task *taskView, active bool, width int) string {
+	statusStyle, ok := m.opts.Theme.TaskStatus[task.status]
+	if !ok {
+		statusStyle = lipgloss.NewStyle()
+	}
+	waitingForInput := m.question != nil && m.questionTask != "" && m.questionTask == task.spec.ID
+	icon := statusIcon(task.status)
+	if task.status == taskRunning {
+		icon = m.spinnerFrame()
+	}
+	if waitingForInput {
+		icon = "?"
+	}
+
+	titleColor := statusTitleColor(task.status)
+	if fg := statusStyle.GetForeground(); fg != nil {
+		titleColor = fg
+	}
+	if waitingForInput {
+		titleColor = lipgloss.Color("#fb923c")
+	}
+
+	cursorStyle := lipgloss.NewStyle().Width(2).Align(lipgloss.Center)
+	cursor := cursorStyle.Render(" ")
+	if active {
+		cursorStyle = cursorStyle.Foreground(titleColor).Bold(true)
+		cursor = cursorStyle.Render("›")
+	}
+
+	markerStyle := lipgloss.NewStyle().Width(2).Align(lipgloss.Center).Foreground(titleColor)
+	if active || task.status == taskRunning || waitingForInput {
+		markerStyle = markerStyle.Bold(true)
+	}
+	marker := markerStyle.Render(icon)
+
+	title := task.spec.Title
+	if title == "" {
+		title = task.spec.ID
+	}
+	metaSeg := ""
+	if metaText := m.taskMetaText(task); metaText != "" {
+		metaStyle := m.opts.Theme.TaskMeta
+		if active {
+			metaStyle = metaStyle.Bold(true)
+		}
+		metaSeg = metaStyle.Render(metaText)
+	}
+
+	titleAvail := width - 8
+	if titleAvail < 4 {
+		titleAvail = 4
+	}
+	if metaSeg != "" {
+		titleAvail -= lipgloss.Width(metaSeg) + 1
+		if titleAvail < 4 {
+			titleAvail = 4
+		}
+	}
+	titleStyle := lipgloss.NewStyle().Foreground(titleColor)
+	if active {
+		titleStyle = titleStyle.Bold(true)
+	}
+	titleSeg := titleStyle.Render(truncateText(title, titleAvail))
+
+	line := cursor + marker + " " + titleSeg
+	if metaSeg != "" {
+		gap := width - lipgloss.Width(cursor) - lipgloss.Width(marker) - 1 -
+			lipgloss.Width(titleSeg) - lipgloss.Width(metaSeg) - 1
+		if gap < 1 {
+			gap = 1
+		}
+		line += strings.Repeat(" ", gap) + metaSeg
+	}
+
+	return lipgloss.NewStyle().Width(width).Render(line)
+}
+
+// taskMetaText renders the right-aligned column for a task row:
+// percentage while running, duration once finished.
+func (m *model) taskMetaText(task *taskView) string {
+	switch task.status {
+	case taskRunning:
+		if task.progress > 0 {
+			return fmt.Sprintf("%.0f%%", task.progress*100)
+		}
+		if !task.startedAt.IsZero() {
+			return time.Since(task.startedAt).Round(time.Second).String()
+		}
+	case taskSuccess, taskFailed, taskCanceled:
+		if !task.finishedAt.IsZero() && !task.startedAt.IsZero() {
+			return task.finishedAt.Sub(task.startedAt).Round(time.Millisecond).String()
+		}
+	}
+	return ""
+}
+
+func (m *model) renderHeader() string {
+	title := strings.TrimSpace(m.opts.Title)
+	meta := m.renderHeaderMeta()
+	if title == "" && meta == "" {
+		return ""
+	}
+	left := ""
+	if title != "" {
+		left = m.opts.Theme.AppTitle.Render(title)
+	}
+	line := left
+	switch {
+	case left != "" && meta != "" && m.width > 0:
+		gap := m.width - lipgloss.Width(left) - lipgloss.Width(meta)
+		if gap < 1 {
+			gap = 1
+		}
+		line = left + strings.Repeat(" ", gap) + meta
+	case left != "" && meta != "":
+		line = left + "  " + meta
+	default:
+		line = left + meta
+	}
+	if m.width > 0 {
+		line = lipgloss.NewStyle().Width(m.width).Render(line)
+	}
+	return line
+}
+
+func (m *model) renderHeaderMeta() string {
+	if len(m.tasks) == 0 {
+		return ""
+	}
+	var completed, failed, running, waiting int
+	for _, task := range m.tasks {
+		switch task.status {
+		case taskSuccess:
+			completed++
+		case taskFailed:
+			failed++
+		case taskRunning:
+			running++
+		default:
+			waiting++
+		}
+	}
+	sep := m.opts.Theme.HeaderHint.Render("·")
+	segments := []string{
+		m.statusSegment(taskSuccess, completed),
+		m.statusSegment(taskFailed, failed),
+		m.statusSegment(taskRunning, running),
+		m.statusSegment(taskPending, waiting),
+		m.opts.Theme.HeaderHint.Render(fmt.Sprintf("⏱ %s", time.Since(m.started).Round(time.Second))),
+	}
+	return strings.Join(segments, " "+sep+" ")
+}
+
+func (m *model) statusSegment(status taskStatus, count int) string {
+	style, ok := m.opts.Theme.TaskStatus[status]
+	if !ok {
+		style = lipgloss.NewStyle().Foreground(statusTitleColor(status))
+	}
+	return style.Render(fmt.Sprintf("%s%d", statusIcon(status), count))
+}
+
+func (m *model) defaultStatusBarContent() string {
+	var done, canceled int
+	for _, task := range m.tasks {
+		switch task.status {
+		case taskSuccess, taskFailed:
+			done++
+		case taskCanceled:
+			done++
+			canceled++
+		}
+	}
+	total := m.summary.Total
+	frac := 0.0
+	if total > 0 {
+		frac = clamp01(float64(done) / float64(total))
+	}
+	// The status bar style adds horizontal padding, so lay content out
+	// within width-2 to avoid overflowing the window.
+	avail := m.width
+	if avail > 2 {
+		avail -= 2
+	}
+	barWidth := 24
+	if m.width > 0 {
+		barWidth = min(24, max(avail-44, 8))
+	}
+	filled := int(frac*float64(barWidth) + 0.5)
+	filledColor := lipgloss.Color("#22c55e")
+	switch {
+	case m.summary.Failed > 0:
+		filledColor = lipgloss.Color("#ef4444")
+	case canceled > 0:
+		filledColor = lipgloss.Color("#f97316")
+	}
+	bar := lipgloss.NewStyle().Foreground(filledColor).Render(strings.Repeat("▰", filled)) +
+		lipgloss.NewStyle().Foreground(lipgloss.Color("#334155")).Render(strings.Repeat("▱", barWidth-filled))
+	label := m.opts.Theme.HeaderHint.Render(fmt.Sprintf("%d/%d", done, total))
+	left := bar + " " + label
+	hint := m.opts.Theme.HeaderHint.Render("↑/↓ select · g/G scroll · f follow · q quit")
+	if m.width > 0 {
+		if gap := avail - lipgloss.Width(left) - lipgloss.Width(hint) - 1; gap >= 1 {
+			left += strings.Repeat(" ", gap) + hint
+		}
+	}
+	return left
+}
+
+func (m *model) indexOfTask(id string) int {
+	for idx, task := range m.tasks {
+		if task.spec.ID == id {
+			return idx
+		}
+	}
+	return m.selected
+}
+
+func (m *model) listenCmd() tea.Cmd {
+	if m.updatesClosed {
+		return nil
+	}
+	return func() tea.Msg {
+		msg, ok := <-m.updates
+		if !ok {
+			return executorFinishedMsg{}
+		}
+		return msg
+	}
+}
+
+func (m *model) updateSummary() {
+	var completed, failed, running int
+	for _, task := range m.tasks {
+		switch task.status {
+		case taskSuccess:
+			completed++
+		case taskFailed:
+			failed++
+		case taskRunning:
+			running++
+		case taskPending:
+		case taskReady:
+		case taskCanceled:
+		}
+	}
+	m.summary = RunSummary{
+		Completed: completed,
+		Failed:    failed,
+		Running:   running,
+		Total:     len(m.tasks),
+		Elapsed:   time.Since(m.started),
+	}
+
+	if m.opts.StatusBar != nil {
+		m.footerView = m.opts.Theme.StatusBar.Render(m.opts.StatusBar(m.summary))
+	} else {
+		m.footerView = m.opts.Theme.StatusBar.Render(m.defaultStatusBarContent())
+	}
+	m.footerHeight = lipgloss.Height(m.footerView)
+
+	if m.ready {
+		m.adjustLayout()
+	}
+}
+
+func (task *taskView) appendLog(line string, limit int) {
+	task.logs = append(task.logs, line)
+	if limit > 0 && len(task.logs) > limit {
+		task.logs = task.logs[len(task.logs)-limit:]
+	}
+}
+
+var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+
+func (m *model) spinnerFrame() string {
+	return spinnerFrames[int(time.Since(m.started).Milliseconds()/100)%len(spinnerFrames)]
+}
+
+func truncateText(s string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) <= width {
+		return s
+	}
+	if width <= 1 {
+		return string(runes[:width])
+	}
+	return string(runes[:width-1]) + "…"
+}
+
+func clamp01(value float64) float64 {
+	if value < 0 {
+		return 0
+	}
+	if value > 1 {
+		return 1
+	}
+	return value
+}
+
+func statusIcon(status taskStatus) string {
+	switch status {
+	case taskPending:
+		return "○"
+	case taskReady:
+		return "◇"
+	case taskRunning:
+		return "◐"
+	case taskSuccess:
+		return "✔"
+	case taskFailed:
+		return "✖"
+	case taskCanceled:
+		return "⊘"
+	default:
+		return "?"
+	}
+}
+
+func statusTitleColor(status taskStatus) color.Color {
+	switch status {
+	case taskPending:
+		return lipgloss.Color("#64748b")
+	case taskReady:
+		return lipgloss.Color("#eab308")
+	case taskRunning:
+		return lipgloss.Color("#a855f7")
+	case taskSuccess:
+		return lipgloss.Color("#22c55e")
+	case taskFailed:
+		return lipgloss.Color("#ef4444")
+	case taskCanceled:
+		return lipgloss.Color("#f97316")
+	default:
+		return lipgloss.Color("#e2e8f0")
+	}
+}
