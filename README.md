@@ -28,6 +28,15 @@ go run github.com/pipestep/pipestep/examples/console
 
 ---
 
+## Installation
+
+```bash
+go get github.com/pipestep/pipestep@latest   # latest stable release
+go get github.com/pipestep/pipestep@dev      # latest pre-release (dev branch head)
+```
+
+---
+
 ## Quick start
 
 ```go
